@@ -1,0 +1,90 @@
+# Prism built-in rule pack.
+#
+# Rules describe *kinds of software*, never a specific machine. They are matched
+# against a process's executable path (`exe`), its name (`name`) or its command
+# line (`args`). Patterns support `*` wildcards and are case-insensitive.
+# The first matching rule wins; anything unmatched falls back to generic signals
+# (app bundle, system path, project folder…).
+#
+# Categories: agent, vm, devtool, service, system, background, app
+
+# ---- AI coding agents ---------------------------------------------------------
+[[rule]]
+category = "agent"
+label = "Claude Code"
+exe = ["*/claude/versions/*", "*/bin/claude", "*/claude-code/*"]
+args = ["*@anthropic-ai/claude-code*"]
+
+[[rule]]
+category = "agent"
+label = "Codex"
+exe = ["*/bin/codex", "*/codex-*/codex"]
+args = ["*@openai/codex*"]
+
+[[rule]]
+category = "agent"
+label = "Gemini CLI"
+args = ["*@google/gemini-cli*"]
+
+[[rule]]
+category = "agent"
+label = "Aider"
+args = ["*/bin/aider*"]
+
+# ---- Virtual machines (container runtimes run inside one) ---------------------
+[[rule]]
+category = "vm"
+label = "Virtual machine"
+exe = ["*Virtualization.VirtualMachine*", "*/qemu-system-*", "*/vfkit", "*/krunkit", "*/limactl"]
+
+# ---- Databases and services (by server binary) --------------------------------
+[[rule]]
+category = "service"
+label = "Postgres"
+name = ["postgres", "postmaster"]
+
+[[rule]]
+category = "service"
+label = "MySQL"
+name = ["mysqld", "mariadbd"]
+
+[[rule]]
+category = "service"
+label = "Redis"
+name = ["redis-server", "valkey-server"]
+
+[[rule]]
+category = "service"
+label = "MongoDB"
+name = ["mongod"]
+
+[[rule]]
+category = "service"
+label = "Elasticsearch"
+args = ["*org.elasticsearch.bootstrap*"]
+
+# ---- Dev tools: a sub-group label for common tool families --------------------
+[[rule]]
+category = "devtool"
+label = "Test runners"
+args = ["*vitest*", "*jest*", "*pytest*", "*playwright*", "*mocha*", "*cargo-nextest*", "*mutant*", "*stryker*"]
+
+[[rule]]
+category = "devtool"
+label = "Bundlers"
+args = ["*esbuild*", "*webpack*", "*rollup*", "*turbopack*", "*swc*", "*/tsc *", "*tsserver*"]
+
+[[rule]]
+category = "devtool"
+label = "Dev servers"
+args = ["*vite*", "*next dev*", "*next-server*", "*nuxt*", "*astro dev*", "*remix*", "*storybook*", "*webpack-dev-server*"]
+
+[[rule]]
+category = "devtool"
+label = "Compilers"
+name = ["rustc", "cc1", "clang", "swift-frontend", "go", "javac", "cargo"]
+
+[[rule]]
+category = "devtool"
+label = "Language servers"
+args = ["*rust-analyzer*", "*language-server*", "*langserver*", "*gopls*", "*pyright*", "*sourcekit-lsp*"]
