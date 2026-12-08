@@ -17,14 +17,7 @@ use serde_json::{Value, json};
 
 use crate::store::{Point, Store};
 
-pub fn data_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join("Library/Application Support/Prism")
-}
-
-pub fn socket_path() -> PathBuf {
-    data_dir().join("prismd.sock")
-}
+pub use prism_core::client::{data_dir, request, socket_path};
 
 /// Built-in rules, then the user's own (`rules.toml`) and learned ones (`learned.toml`) on top.
 pub fn load_rules() -> RulePack {
@@ -158,26 +151,6 @@ fn write_widget_file(s: &Snapshot) {
     if std::fs::write(&tmp, compact.to_string()).is_ok() {
         let _ = std::fs::rename(tmp, path);
     }
-}
-
-/// Client side: one request, one reply. None if no daemon is running.
-pub fn request(method: &str, params: Value) -> Option<anyhow::Result<Value>> {
-    let mut s = UnixStream::connect(socket_path()).ok()?;
-    s.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
-    let req = json!({ "id": 1, "method": method, "params": params });
-    let mut bytes = serde_json::to_vec(&req).ok()?;
-    bytes.push(b'\n');
-    s.write_all(&bytes).ok()?;
-    let mut line = String::new();
-    BufReader::new(s).read_line(&mut line).ok()?;
-    let v: Value = match serde_json::from_str(&line) {
-        Ok(v) => v,
-        Err(e) => return Some(Err(e.into())),
-    };
-    Some(match v.get("error").and_then(Value::as_str) {
-        Some(e) => Err(anyhow::anyhow!("{e}")),
-        None => Ok(v.get("result").cloned().unwrap_or(Value::Null)),
-    })
 }
 
 const LAUNCH_AGENT: &str = "dev.prism.daemon";

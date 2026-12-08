@@ -29,6 +29,8 @@ pub struct Snapshot {
     pub agents: Vec<AgentSession>,
     pub docker: DockerState,
     pub local_services: Vec<LocalService>,
+    /// Containers and local servers grouped by what they are.
+    pub services: Vec<crate::services::ServiceGroup>,
     pub findings: Vec<Finding>,
     pub process_count: usize,
     /// Prism's own cost, so it can prove it is light.
@@ -267,6 +269,7 @@ impl Collector {
             tick_ms: 0.0,
         });
 
+        let services = crate::services::group(&docker.containers, &local_services);
         let mut snap = Snapshot {
             ts: now(),
             machine: self.machine.clone(),
@@ -278,6 +281,7 @@ impl Collector {
             groups,
             agents,
             docker,
+            services,
             local_services,
             findings: Vec::new(),
             process_count: procs.len(),
