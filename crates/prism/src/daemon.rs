@@ -41,7 +41,10 @@ struct Shared {
     started: Instant,
 }
 
-pub fn run() -> anyhow::Result<()> {
+/// `parent`: exit as soon as this process is gone (an app that started us as its child).
+pub fn run(parent: Option<i32>) -> anyhow::Result<()> {
+    // Block stop signals before any thread starts, so only the watcher thread gets them.
+    let signals = block_stop_signals();
     let dir = data_dir();
     std::fs::create_dir_all(&dir)?;
     let sock = socket_path();
@@ -50,6 +53,7 @@ pub fn run() -> anyhow::Result<()> {
     }
     let _ = std::fs::remove_file(&sock);
     let listener = UnixListener::bind(&sock)?;
+    watch_for_exit(signals, sock.clone(), parent)?;
 
     let mut collector = Collector::new(load_rules());
     collector.start_docker(Duration::from_secs(15));
@@ -91,6 +95,63 @@ pub fn run() -> anyhow::Result<()> {
         }
         *shared.latest.write().unwrap() = snap;
     }
+}
+
+// ---- leaving no trace ---------------------------------------------------------
+// The daemon never outlives what it serves: it stops on SIGTERM/SIGINT/SIGHUP and,
+// when started by an app, the moment that app exits (even if the app was killed).
+// Either way it removes its socket first, so nothing stale is left behind.
+
+fn block_stop_signals() -> libc::sigset_t {
+    // SAFETY: plain sigset manipulation on a local value.
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        for s in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            libc::sigaddset(&mut set, s);
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        set
+    }
+}
+
+fn watch_for_exit(signals: libc::sigset_t, sock: PathBuf, parent: Option<i32>) -> anyhow::Result<()> {
+    {
+        let sock = sock.clone();
+        std::thread::Builder::new().name("signals".into()).spawn(move || {
+            let mut sig = 0;
+            // SAFETY: waits on the signals blocked in block_stop_signals.
+            unsafe { libc::sigwait(&signals, &mut sig) };
+            shutdown(&sock, &format!("signal {sig}"));
+        })?;
+    }
+    if let Some(pid) = parent {
+        // SAFETY: kqueue/kevent with a stack-allocated event.
+        let kq = unsafe { libc::kqueue() };
+        anyhow::ensure!(kq >= 0, "kqueue failed");
+        let mut ev: libc::kevent = unsafe { std::mem::zeroed() };
+        ev.ident = pid as usize;
+        ev.filter = libc::EVFILT_PROC;
+        ev.flags = libc::EV_ADD | libc::EV_ONESHOT;
+        ev.fflags = libc::NOTE_EXIT;
+        let r = unsafe { libc::kevent(kq, &ev, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+        if r < 0 {
+            // Already gone before we could watch it.
+            shutdown(&sock, &format!("parent {pid} is not running"));
+        }
+        std::thread::Builder::new().name("parent".into()).spawn(move || {
+            let mut out: libc::kevent = unsafe { std::mem::zeroed() };
+            unsafe { libc::kevent(kq, std::ptr::null(), 0, &mut out, 1, std::ptr::null()) };
+            shutdown(&sock, &format!("parent {pid} exited"));
+        })?;
+    }
+    Ok(())
+}
+
+fn shutdown(sock: &std::path::Path, why: &str) -> ! {
+    let _ = std::fs::remove_file(sock);
+    eprintln!("prism daemon: stopping ({why})");
+    std::process::exit(0);
 }
 
 fn serve(conn: UnixStream, shared: &Shared) {

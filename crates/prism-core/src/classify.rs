@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::sampler::{ProcInfo, Sampler};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Category {
     Agent,
@@ -22,6 +22,7 @@ pub enum Category {
     Devtool,
     Background,
     System,
+    #[default]
     Unclassified,
 }
 

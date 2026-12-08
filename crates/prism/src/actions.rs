@@ -33,7 +33,7 @@ pub fn handle(params: &Value, snap: &Snapshot) -> anyhow::Result<Value> {
     let mut results = Vec::new();
     for it in &items {
         let r = match it.kind {
-            "process" => kill(it.id.parse()?),
+            "process" => kill_tree(it.id.parse()?),
             "container" => match &docker {
                 Some(d) => d.remove(&it.id),
                 None => Err(anyhow::anyhow!("Docker is not reachable")),
@@ -55,7 +55,7 @@ fn plan(action: &str, p: &Value, snap: &Snapshot) -> anyhow::Result<Vec<Item>> {
             let pid = p.get("pid").and_then(Value::as_i64).unwrap_or(0) as i32;
             let (g, pr) = procs().find(|(_, pr)| pr.pid == pid).ok_or_else(|| anyhow::anyhow!("process {pid} not found"))?;
             anyhow::ensure!(g.category != Category::System, "macOS processes are not touched");
-            vec![Item { kind: "process", id: pid.to_string(), label: format!("{} ({})", pr.name, g.label) }]
+            vec![Item { kind: "process", id: pid.to_string(), label: with_children(&format!("{} ({})", pr.name, g.label), pid) }]
         }
         "kill-group" => {
             let label = s("label");
@@ -91,22 +91,56 @@ fn plan(action: &str, p: &Value, snap: &Snapshot) -> anyhow::Result<Vec<Item>> {
     })
 }
 
-/// SIGTERM first; SIGKILL only if it is still alive after 3 seconds.
-fn kill(pid: i32) -> anyhow::Result<()> {
-    anyhow::ensure!(pid > 1 && pid != std::process::id() as i32, "refusing to signal pid {pid}");
+/// Everything a process started, children first-level and below, read live.
+pub fn descendants(pid: i32) -> Vec<i32> {
+    let procs = prism_core::sampler::Sampler::new().sample();
+    let mut out = Vec::new();
+    let mut frontier = vec![pid];
+    while let Some(p) = frontier.pop() {
+        for c in procs.iter().filter(|x| x.ppid == p && x.pid != pid) {
+            if !out.contains(&c.pid) {
+                out.push(c.pid);
+                frontier.push(c.pid);
+            }
+        }
+    }
+    out
+}
+
+fn with_children(label: &str, pid: i32) -> String {
+    match descendants(pid).len() {
+        0 => label.to_string(),
+        1 => format!("{label} and 1 process it started"),
+        n => format!("{label} and {n} processes it started"),
+    }
+}
+
+/// Stops a process and everything it started, so nothing is left running.
+/// SIGTERM first; SIGKILL for whatever is still alive after 3 seconds.
+fn kill_tree(pid: i32) -> anyhow::Result<()> {
+    let me = std::process::id() as i32;
+    anyhow::ensure!(pid > 1 && pid != me, "refusing to signal pid {pid}");
+    let kids: Vec<i32> = descendants(pid).into_iter().filter(|&k| k > 1 && k != me).collect();
     // SAFETY: plain signal calls.
     unsafe {
         if libc::kill(pid, libc::SIGTERM) != 0 {
             anyhow::bail!("{}", std::io::Error::last_os_error());
         }
-        let t = Instant::now();
-        while t.elapsed() < Duration::from_secs(3) {
-            if libc::kill(pid, 0) != 0 {
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(100));
+        for &k in &kids {
+            libc::kill(k, libc::SIGTERM);
         }
-        libc::kill(pid, libc::SIGKILL);
+    }
+    let all: Vec<i32> = std::iter::once(pid).chain(kids).collect();
+    let alive = |p: &i32| unsafe { libc::kill(*p, 0) == 0 };
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(3) {
+        if !all.iter().any(alive) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    for p in all.iter().filter(|p| alive(p)) {
+        unsafe { libc::kill(*p, libc::SIGKILL) };
     }
     Ok(())
 }

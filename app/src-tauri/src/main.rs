@@ -118,8 +118,10 @@ fn ensure_daemon() -> Result<(), String> {
             .status()
             .map_err(|e| format!("could not start {}: {e}", bin.display()))?;
     } else {
+        // --parent: the daemon exits by itself the moment this app is gone,
+        // even if the app is force-quit and never gets to run its exit handler.
         let child = Command::new(&bin)
-            .arg("daemon")
+            .args(["daemon", "--parent", &std::process::id().to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

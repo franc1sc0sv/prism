@@ -31,10 +31,38 @@ pub struct Snapshot {
     pub local_services: Vec<LocalService>,
     /// Containers and local servers grouped by what they are.
     pub services: Vec<crate::services::ServiceGroup>,
+    /// Every listening TCP port with who owns it.
+    #[serde(default)]
+    pub ports: Vec<PortRow>,
     pub findings: Vec<Finding>,
     pub process_count: usize,
     /// Prism's own cost, so it can prove it is light.
     pub own: Own,
+}
+
+/// One listening port and what is behind it.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PortRow {
+    pub port: u16,
+    /// Addresses it is bound to ("127.0.0.1", "::", …).
+    pub addrs: Vec<String>,
+    /// Reachable from other machines (not loopback only).
+    pub public: bool,
+    pub pid: i32,
+    pub process: String,
+    pub path: String,
+    pub category: Category,
+    /// The group it belongs to ("Postgres", "Dev servers", "Spotify"…).
+    pub label: String,
+    pub project: Option<String>,
+    /// The AI agent session that started it: "Claude Code · my-app".
+    pub agent: Option<String>,
+    /// Docker container published on this port, when the owner is Docker.
+    pub container: Option<String>,
+    pub image: Option<String>,
+    pub started: u64,
+    pub cores: f64,
+    pub mem: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -270,6 +298,7 @@ impl Collector {
         });
 
         let services = crate::services::group(&docker.containers, &local_services);
+        let ports = self.port_rows(&procs, &docker);
         let mut snap = Snapshot {
             ts: now(),
             machine: self.machine.clone(),
@@ -283,6 +312,7 @@ impl Collector {
             docker,
             services,
             local_services,
+            ports,
             findings: Vec::new(),
             process_count: procs.len(),
             own: own.unwrap_or_default(),
@@ -290,6 +320,45 @@ impl Collector {
         snap.findings = findings(&snap, &procs);
         snap.own.tick_ms = t0.elapsed().as_secs_f64() * 1000.0;
         snap
+    }
+
+    fn port_rows(&self, procs: &[Proc], docker: &DockerState) -> Vec<PortRow> {
+        let by_pid: HashMap<i32, &Proc> = procs.iter().map(|p| (p.info.pid, p)).collect();
+        let mut rows: BTreeMap<(u16, i32), PortRow> = BTreeMap::new();
+        for (pid, listens) in &self.ports {
+            let Some(p) = by_pid.get(pid) else { continue };
+            let agent = p.agent.and_then(|a| by_pid.get(&a)).map(|a| match &a.project {
+                Some(proj) => format!("{} · {proj}", a.label),
+                None => a.label.clone(),
+            });
+            for l in listens {
+                let row = rows.entry((l.port, *pid)).or_insert_with(|| {
+                    let ctr = docker.containers.iter().find(|c| c.ports.iter().any(|m| m.host_port == l.port));
+                    PortRow {
+                        port: l.port,
+                        addrs: Vec::new(),
+                        public: false,
+                        pid: *pid,
+                        process: p.info.name.clone(),
+                        path: p.info.path.clone(),
+                        category: p.category,
+                        label: p.label.clone(),
+                        project: p.project.clone(),
+                        agent: agent.clone(),
+                        container: ctr.map(|c| c.name.clone()),
+                        image: ctr.map(|c| c.image.clone()),
+                        started: p.info.start,
+                        cores: p.info.cores,
+                        mem: p.info.mem,
+                    }
+                });
+                if !row.addrs.contains(&l.addr) {
+                    row.addrs.push(l.addr.clone());
+                }
+                row.public |= l.public;
+            }
+        }
+        rows.into_values().collect()
     }
 
     fn port_list(&self, pid: i32) -> Vec<u16> {

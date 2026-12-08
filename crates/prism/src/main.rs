@@ -20,7 +20,10 @@ fn main() -> anyhow::Result<()> {
                 Some(r) => println!("{}", serde_json::to_string_pretty(&r?)?),
                 None => println!("Prism daemon is not running. Start it with: prism daemon install"),
             },
-            _ => daemon::run()?,
+            _ => {
+                let parent = args.iter().position(|a| a == "--parent").and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok());
+                daemon::run(parent)?
+            }
         },
         "history" => {
             let mins: u64 = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(60);
