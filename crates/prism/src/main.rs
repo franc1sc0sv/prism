@@ -1,29 +1,61 @@
-use prism_core::{classify::{group, Classifier, RulePack}, sampler::Sampler};
-fn main() {
-    let mut s = Sampler::new();
-    let mut c = Classifier::new(RulePack::builtin());
-    let t = std::time::Instant::now();
-    let first = s.sample();
-    c.classify(&mut s, first);
-    let cold = t.elapsed();
-    std::thread::sleep(std::time::Duration::from_millis(1500));
-    let t = std::time::Instant::now();
-    let raw = s.sample();
-    let procs = c.classify(&mut s, raw);
-    let warm = t.elapsed();
-    println!("cold={cold:?} warm={warm:?} procs={}", procs.len());
-    let mut by_cat: std::collections::BTreeMap<_, (f64, u64, usize)> = Default::default();
-    for p in &procs { let e = by_cat.entry(p.category).or_default(); e.0 += p.info.cores; e.1 += p.info.mem; e.2 += 1; }
-    for (k, (c, m, n)) in &by_cat { println!("{:<18} {:5.2} cores {:6.1} GB {:4}", k.title(), c, *m as f64 / 1e9, n); }
-    println!("--- top groups");
-    for g in group(&procs).iter().take(18) { println!("{:<18} {:<28} {:5.2} {:6.0}MB x{}", g.category.title(), g.label, g.cores, g.mem as f64/1e6, g.count); }
-    println!("--- agents");
-    for p in procs.iter().filter(|p| p.category == prism_core::classify::Category::Agent) { println!("{} {} app={:?} proj={:?}", p.info.pid, p.label, p.app, p.project); }
-    println!("--- under agents"); 
-    let mut n = std::collections::BTreeMap::<(i32, String), usize>::new();
-    for p in procs.iter().filter(|p| p.agent.is_some()) { *n.entry((p.agent.unwrap(), format!("{}:{}", p.category.title(), p.label))).or_default() += 1; }
-    for ((a, l), c) in n.iter().take(25) { println!("{a} {l} x{c}"); }
-    println!("--- unclassified");
-    for p in procs.iter().filter(|p| p.category == prism_core::classify::Category::Unclassified).take(15) { println!("{} {} {}", p.info.pid, p.info.name, p.info.path); }
-    println!("orphans: {}", procs.iter().filter(|p| p.orphan).count());
+//! `prism` — one binary for the daemon, the CLI and the MCP server.
+mod render;
+
+use std::time::Duration;
+
+use prism_core::classify::RulePack;
+use prism_core::snapshot::Collector;
+
+fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let cmd = args.first().map(String::as_str).unwrap_or("top");
+    match cmd {
+        "top" | "json" | "services" | "agents" | "findings" => {
+            let snap = one_shot();
+            match cmd {
+                "json" => println!("{}", serde_json::to_string_pretty(&snap)?),
+                "services" => render::services(&snap),
+                "agents" => render::agents(&snap),
+                "findings" => render::findings(&snap),
+                _ => render::top(&snap),
+            }
+        }
+        "-h" | "--help" | "help" => help(),
+        other => {
+            eprintln!("prism: unknown command '{other}'\n");
+            help();
+            std::process::exit(2);
+        }
+    }
+    Ok(())
+}
+
+/// Without a running daemon: sample twice, one second apart, to get CPU rates.
+fn one_shot() -> prism_core::snapshot::Snapshot {
+    let mut c = Collector::new(RulePack::builtin());
+    c.start_docker(Duration::from_secs(30));
+    c.collect();
+    let start = std::time::Instant::now();
+    std::thread::sleep(Duration::from_millis(1000));
+    // Give Docker up to its request timeout for the first answer.
+    while !c.docker_ready() && start.elapsed() < Duration::from_millis(3500) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    c.collect()
+}
+
+fn help() {
+    println!(
+        "prism — where your Mac's resources go
+
+USAGE
+  prism [command]
+
+COMMANDS
+  top        Machine totals and the biggest groups (default)
+  services   Containers and local servers
+  agents     AI agent sessions and what they started
+  findings   Problems worth fixing
+  json       Full snapshot as JSON"
+    );
 }

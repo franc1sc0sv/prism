@@ -308,9 +308,16 @@ fn is_dev_path(p: &str) -> bool {
 
 /// Human label for an interpreter-run tool: the script or package name, not "node".
 fn tool_label(p: &ProcInfo, args: Option<&str>) -> String {
+    // A native tool (not an interpreter) is named by its own executable.
+    const INTERPRETERS: [&str; 9] = ["node", "bun", "deno", "python", "python3", "ruby", "java", "perl", "php"];
+    let exe = std::path::Path::new(&p.path).file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let is_interp = INTERPRETERS.iter().any(|i| exe == *i || exe.starts_with(&format!("{i}3.")) || exe.starts_with(&format!("{i}@")));
+    if !is_interp {
+        return p.name.clone();
+    }
     if let Some(a) = args {
         for tok in a.split(' ').skip(1) {
-            if tok.starts_with('-') || tok.is_empty() {
+            if tok.starts_with('-') || tok.is_empty() || tok.chars().all(|c| c.is_ascii_digit() || c == '.') {
                 continue;
             }
             let mut parts = tok.rsplit('/');
