@@ -75,6 +75,13 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M8 21h8M12 17v4" />
     </>
   ),
+  ports: (
+    <>
+      <path d="M5 12h3M16 12h3" />
+      <rect x="8" y="8" width="8" height="8" rx="1.5" />
+      <path d="M10 8V5M14 8V5M10 19v-3M14 19v-3" />
+    </>
+  ),
   search: (
     <>
       <circle cx="11" cy="11" r="7" />
@@ -406,9 +413,9 @@ export function Treemap({ items, onPick }: { items: TreeItem[]; onPick?: (i: Tre
   );
 }
 
-interface Rect { x: number; y: number; w: number; h: number }
+export interface Rect { x: number; y: number; w: number; h: number }
 
-function squarify(values: number[], x: number, y: number, w: number, h: number): Rect[] {
+export function squarify(values: number[], x: number, y: number, w: number, h: number): Rect[] {
   const total = values.reduce((a, b) => a + b, 0);
   if (!total) return [];
   const areas = values.map((v) => (v / total) * w * h);

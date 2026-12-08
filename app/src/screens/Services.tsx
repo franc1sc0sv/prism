@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Icon, Kind, Status, useAction } from "../components/ui";
 import { KIND_TITLES, ago, cores, mem } from "../format";
+import { isLeftover } from "../model";
 import type { Container, LocalService, ServiceGroup, Snapshot } from "../types";
 
 const COLS = "minmax(0, 1fr) 140px 210px 56px 56px 72px 84px";
@@ -230,11 +231,4 @@ function ContainerRow({ c, onRemove }: { c: Container; onRemove: () => void }) {
 
 function cap(s: string) {
   return s ? s[0].toUpperCase() + s.slice(1) : s;
-}
-
-/** Same rule as the core: test-tool label, or a random name with no Compose project. */
-function isLeftover(c: Container): boolean {
-  if (Object.keys(c.labels).some((k) => k.startsWith("org.testcontainers"))) return true;
-  const parts = c.name.split("_");
-  return !c.compose_project && parts.length === 2 && parts.every((p) => /^[a-z]+$/.test(p));
 }

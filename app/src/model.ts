@@ -1,7 +1,7 @@
 // View-model helpers shared by screens.
 
 import { CATEGORY_TITLES } from "./format";
-import type { Category, Group, ProcRow } from "./types";
+import type { Category, Container, Group, ProcRow } from "./types";
 
 /** One thing on the Mac, even when it shows up as several groups (Docker the app and Docker the VM). */
 export interface Thing {
@@ -52,9 +52,16 @@ export function mergeByLabel(groups: Group[]): Thing[] {
   return [...m.values()];
 }
 
-/** "Dev tools · my-app" — the kind, plus the project when there is one. */
+/** "Dev tools · my-app": the kind, plus the project when there is one. */
 export function describe(t: Pick<Thing, "category" | "projects" | "count">): string {
   const parts = [CATEGORY_TITLES[t.category] ?? t.category];
   if (t.projects.length) parts.push(t.projects.slice(0, 2).join(", "));
   return parts.join(" · ");
+}
+
+/** Same rule as the core: made by a test tool, or Docker's random name with no Compose project. */
+export function isLeftover(c: Pick<Container, "name" | "labels" | "compose_project">): boolean {
+  if (Object.keys(c.labels).some((k) => k.startsWith("org.testcontainers"))) return true;
+  const parts = c.name.split("_");
+  return !c.compose_project && parts.length === 2 && parts.every((p) => /^[a-z]+$/.test(p));
 }

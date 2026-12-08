@@ -25,6 +25,7 @@ export interface Snapshot {
   docker: DockerState;
   local_services: LocalService[];
   services: ServiceGroup[];
+  ports: PortRow[];
   findings: Finding[];
   process_count: number;
   own: { cores: number; mem: number; tick_ms: number };
@@ -141,4 +142,22 @@ export interface ActionPreview {
   action: string;
   preview?: { kind: string; id: string; label: string }[];
   results?: { id: string; label: string; ok: boolean; error: string | null }[];
+}
+
+export interface PortRow {
+  port: number;
+  addrs: string[];
+  public: boolean;
+  pid: number;
+  process: string;
+  path: string;
+  category: Category;
+  label: string;
+  project: string | null;
+  agent: string | null;
+  container: string | null;
+  image: string | null;
+  started: number;
+  cores: number;
+  mem: number;
 }
