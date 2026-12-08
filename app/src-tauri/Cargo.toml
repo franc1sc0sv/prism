@@ -1,0 +1,18 @@
+[package]
+name = "prism-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+prism-core = { path = "../../crates/prism-core" }
+serde_json.workspace = true
+tauri = { version = "2", features = ["macos-private-api", "tray-icon", "image-png"] }
+
+[features]
+# Embeds ../dist into the binary. `tauri build` turns this on; for a plain
+# `cargo build` pass `--features custom-protocol`.
+custom-protocol = ["tauri/custom-protocol"]
