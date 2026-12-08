@@ -6,7 +6,7 @@ members = ["crates/prism-core", "crates/prism", "app/src-tauri"]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/prism-mac/prism"
+repository = "https://github.com/franc1sc0sv/prism"
 
 [workspace.dependencies]
 libc = "0.2"
