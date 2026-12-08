@@ -118,7 +118,7 @@ export function Agents({ snap, go }: { snap: Snapshot; go: (s: Screen, q?: strin
                       <>
                         {kids.map((k) => (
                           <div key={k.category + k.label} className="tr child click" onClick={() => go("processes", k.label)}>
-                            <div className="cell" style={{ paddingLeft: 58 }}>
+                            <div className="cell" style={{ paddingLeft: 50 }}>
                               <span className="dot" style={{ background: tint(k.category, 0.9) }} />
                               <span className="ellipsis">{k.label}</span>
                               {k.count > 1 ? <span className="meta">×{k.count}</span> : null}
@@ -131,7 +131,7 @@ export function Agents({ snap, go }: { snap: Snapshot; go: (s: Screen, q?: strin
                         ))}
                         {s.ports.length ? (
                           <div className="tr child">
-                            <div className="cell" style={{ paddingLeft: 58 }}>
+                            <div className="cell" style={{ paddingLeft: 50 }}>
                               <span className="meta">Listening on</span>
                               {s.ports.map((p) => (
                                 <span key={p} className="port">:{p}</span>
@@ -141,7 +141,7 @@ export function Agents({ snap, go }: { snap: Snapshot; go: (s: Screen, q?: strin
                         ) : null}
                         {s.cwd ? (
                           <div className="tr child">
-                            <span className="mono dim ellipsis" style={{ paddingLeft: 58 }}>{s.cwd}</span>
+                            <span className="mono dim ellipsis" style={{ paddingLeft: 50 }}>{s.cwd}</span>
                           </div>
                         ) : null}
                       </>
@@ -153,7 +153,7 @@ export function Agents({ snap, go }: { snap: Snapshot; go: (s: Screen, q?: strin
           </div>
         </div>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 12, minHeight: 0 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 10, minHeight: 0 }}>
           <div className="pane">
             <div className="pane-h">
               <span className="pane-t">Where they run</span>
@@ -190,7 +190,7 @@ export function Agents({ snap, go }: { snap: Snapshot; go: (s: Screen, q?: strin
                     <span className="x">{f.text}</span>
                   </div>
                 ))}
-                <div className="meta" style={{ padding: "8px 16px 4px", lineHeight: 1.45 }}>
+                <div className="meta" style={{ padding: "6px 12px 4px", lineHeight: 1.45 }}>
                   Each session starts its own copy of these helpers (usually MCP servers). One shared copy would use less memory.
                 </div>
               </div>

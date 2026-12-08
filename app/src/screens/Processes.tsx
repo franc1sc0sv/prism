@@ -155,7 +155,7 @@ function Rows({
       {open && t.count > 1
         ? procs.slice(0, 20).map((p) => (
             <div key={p.pid} className="tr child">
-              <div className="cell" style={{ paddingLeft: 58 }}>
+              <div className="cell" style={{ paddingLeft: 50 }}>
                 <span className="ellipsis" title={p.path}>{p.name}</span>
                 <span className="mono dim">{p.pid}</span>
                 {p.ports.slice(0, 3).map((port) => (
@@ -175,7 +175,7 @@ function Rows({
         : null}
       {open && procs.length > 20 ? (
         <div className="tr child">
-          <span className="meta" style={{ paddingLeft: 58 }}>and {procs.length - 20} more</span>
+          <span className="meta" style={{ paddingLeft: 50 }}>and {procs.length - 20} more</span>
         </div>
       ) : null}
     </>

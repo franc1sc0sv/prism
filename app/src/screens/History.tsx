@@ -76,7 +76,7 @@ export function History({ snap }: { snap: Snapshot }) {
             <span className="sp" />
             <span className="pane-s">{points.length} samples</span>
           </div>
-          <div className="strip" style={{ padding: "4px 0 12px" }}>
+          <div className="strip" style={{ padding: "2px 0 8px" }}>
             <div>
               <div className="big">{mt.fmt(series[series.length - 1]?.v ?? 0)}</div>
               <div className="meta">now</div>
@@ -117,7 +117,7 @@ export function History({ snap }: { snap: Snapshot }) {
                   <span className="num strong">{byMem ? mem(u.v) : cores(u.v)}</span>
                 </div>
               ))}
-              <div className="meta" style={{ padding: "8px 16px" }}>Over {r.words}.</div>
+              <div className="meta" style={{ padding: "6px 12px" }}>Over {r.words}.</div>
             </div>
           )}
         </div>

@@ -66,7 +66,7 @@ export function Overview({
         <Status ts={snap.ts} label={`Live · ${snap.process_count} processes`} />
       </div>
 
-      <div className="grid" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))", height: 128, flexShrink: 0 }}>
+      <div className="grid" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))", height: 104, flexShrink: 0 }}>
         <div className="pane stat">
           <div className="row1">
             <span className="lbl">CPU</span>
@@ -98,7 +98,7 @@ export function Overview({
             {disk(d.free).split(" ")[0]}
             <small>{disk(d.free).split(" ")[1]} free</small>
           </div>
-          <div style={{ marginTop: "auto", paddingBottom: 18 }}>
+          <div style={{ marginTop: "auto", paddingBottom: 12 }}>
             <Bar frac={d.used / d.total} alert={d.free / d.total < 0.1} />
             <div className="meta" style={{ marginTop: 7 }}>
               {Math.round((d.free / d.total) * 100)}% of {disk(d.total)} left
@@ -149,7 +149,7 @@ export function Overview({
           <Treemap items={tiles} onPick={(t) => t.key !== "rest" && go("processes", t.label)} />
         </div>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 12, minHeight: 0 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 10, minHeight: 0 }}>
           <div className="pane fill">
             <div className="pane-h">
               <span className="pane-t">Using CPU now</span>

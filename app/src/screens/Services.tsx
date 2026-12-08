@@ -174,7 +174,7 @@ function Group({
         ? [
             ...locals.map((l) => (
               <div key={`l${l.pid}`} className="tr child">
-                <div className="cell" style={{ paddingLeft: 58 }}>
+                <div className="cell" style={{ paddingLeft: 50 }}>
                   <span className="ellipsis">{l.label}</span>
                   {l.ports.slice(0, 3).map((p) => (
                     <span key={p} className="port">:{p}</span>
@@ -206,7 +206,7 @@ function ContainerRow({ c, onRemove }: { c: Container; onRemove: () => void }) {
   const status = c.health === "unhealthy" ? "Unhealthy" : running ? "Running" : c.state === "exited" ? "Stopped" : cap(c.state);
   return (
     <div className="tr child">
-      <div className="cell" style={{ paddingLeft: 58 }}>
+      <div className="cell" style={{ paddingLeft: 50 }}>
         <span className={`ellipsis${running ? "" : " dim"}`} title={c.image}>{c.name}</span>
         {c.ports.slice(0, 2).map((p) => (
           <span key={p.host_port} className="port">:{p.host_port}</span>
