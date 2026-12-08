@@ -1,87 +1,203 @@
-import { Live } from "../components/ui";
-import { ago, cores, initials, mem } from "../format";
+import { useState } from "react";
+import type { Screen } from "../App";
+import { Bar, Icon, Kind, Status, tint, useTick } from "../components/ui";
+import { CATEGORY_TITLES, ago, cores, mem } from "../format";
 import type { Snapshot } from "../types";
 
-export function Agents({ snap }: { snap: Snapshot }) {
-  const sessions = snap.agents;
-  // Hosts are whatever launched each session: a terminal, an editor, a desktop app.
-  const hosts = new Map<string, number>();
-  for (const s of sessions) hosts.set(s.host, (hosts.get(s.host) ?? 0) + 1);
-  const kinds = new Set(sessions.map((s) => s.label));
+const COLS = "minmax(0, 1fr) 120px 64px 64px 92px";
+
+export function Agents({ snap, go }: { snap: Snapshot; go: (s: Screen, q?: string) => void }) {
+  useTick(30000);
+  const sessions = [...snap.agents].sort((a, b) => b.mem - a.mem);
+  // The biggest session starts open: its helpers are usually the story.
+  const [open, setOpen] = useState<number | null>(sessions[0]?.pid ?? null);
+
+  // Places are whatever launched each session: a terminal, an editor, a desktop app.
+  const hosts = new Map<string, { n: number; mem: number; cores: number }>();
+  for (const s of sessions) {
+    const h = hosts.get(s.host) ?? { n: 0, mem: 0, cores: 0 };
+    h.n += 1;
+    h.mem += s.mem;
+    h.cores += s.cores;
+    hosts.set(s.host, h);
+  }
+  const totalMem = sessions.reduce((a, s) => a + s.mem, 0);
+  const totalCores = sessions.reduce((a, s) => a + s.cores, 0);
+  const maxMem = Math.max(...sessions.map((s) => s.mem), 1);
+  const long = sessions.filter((s) => Date.now() / 1000 - s.started > 12 * 3600).length;
   const dupes = snap.findings.filter((f) => f.id.startsWith("duplicate-helper:"));
+  const kinds = new Set(sessions.map((s) => s.label));
+
+  if (sessions.length === 0) {
+    return (
+      <div className="page">
+        <div className="top">
+          <div className="title">AI agents</div>
+          <span className="sp" />
+          <Status ts={snap.ts} label="Watching" />
+        </div>
+        <div className="pane fill">
+          <div className="empty">
+            <div>
+              <div className="strong">No AI agent sessions running</div>
+              Claude Code, Codex, Gemini and Aider sessions show up here, from any terminal, editor or app.
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <>
-      <div className="head">
-        <div className="h1">AI agents</div>
-        <Live ts={snap.ts} label={`${sessions.length} session${sessions.length === 1 ? "" : "s"} · ${hosts.size} place${hosts.size === 1 ? "" : "s"}`} />
+    <div className="page">
+      <div className="top">
+        <div className="title">AI agents</div>
+        <span className="sp" />
+        <Status ts={snap.ts} label={[...kinds].join(", ")} />
       </div>
 
-      {sessions.length === 0 ? (
-        <div className="g empty">No AI agent sessions are running right now.</div>
-      ) : (
-        <>
-          <div className="grid4">
-            {[...hosts.entries()].map(([host, n], i) => (
-              <div key={host} className={`g${i === 0 ? " gp" : ""}`} style={{ padding: 14 }}>
-                <div className="ico" style={{ marginBottom: 12 }}>{initials(host)}</div>
-                <div className="tb ellipsis">{host}</div>
-                <div className="m">{n} session{n === 1 ? "" : "s"}</div>
-              </div>
-            ))}
-          </div>
+      <div className="pane strip">
+        <div>
+          <div className="big">{sessions.length}</div>
+          <div className="meta">sessions</div>
+        </div>
+        <div>
+          <div className="big">{cores(totalCores)}<small>cores</small></div>
+          <div className="meta">used together</div>
+        </div>
+        <div>
+          <div className="big">{mem(totalMem).split(" ")[0]}<small>{mem(totalMem).split(" ")[1]}</small></div>
+          <div className="meta">memory, with everything they started</div>
+        </div>
+        <div>
+          <div className="big" style={long ? { color: "var(--alert)" } : undefined}>{long}</div>
+          <div className="meta">open more than 12 h</div>
+        </div>
+      </div>
 
-          <div className="r head-row m" style={{ paddingTop: 16 }}>
-            <span>Sessions{kinds.size > 1 ? ` · ${[...kinds].join(", ")}` : ""}</span>
-            <span>Cores</span>
-            <span>Memory</span>
-          </div>
-          <div className="g" style={{ padding: "4px 16px 6px" }}>
-            <div className="list">
+      <div className="grid fill" style={{ gridTemplateColumns: "minmax(0, 1.9fr) minmax(250px, 1fr)" }}>
+        <div className="pane">
+          <div className="tbl" style={{ ["--cols" as string]: COLS }}>
+            <div className="th">
+              <span>Session · project</span>
+              <span>Running in</span>
+              <span className="num">Open</span>
+              <span className="num">CPU</span>
+              <span className="num">Memory</span>
+            </div>
+            <div className="scroll">
               {sessions.map((s) => {
-                const kids = s.children.filter((c) => c.category !== "agent");
-                const longRunning = Date.now() / 1000 - s.started > 12 * 3600;
+                const kids = s.children.filter((c) => c.category !== "agent").sort((a, b) => b.count - a.count);
+                const helpers = kids.reduce((a, k) => a + k.count, 0);
+                const isOpen = open === s.pid;
+                const name = s.project ?? s.cwd?.split("/").pop() ?? "Unknown folder";
                 return (
-                  <div key={s.pid} className="r">
-                    <div style={{ minWidth: 0 }}>
-                      <div className="row" style={{ gap: 8 }}>
-                        <span className="tb ellipsis">{s.project ?? s.cwd?.split("/").pop() ?? "Unknown folder"}</span>
-                        <span className="m ellipsis">
-                          {kinds.size > 1 ? `${s.label} · ` : ""}
-                          {s.host} · {ago(s.started)}
-                        </span>
-                        {longRunning ? <span className="tag">Long-running</span> : null}
-                      </div>
-                      {kids.length || s.ports.length ? (
-                        <div className="row" style={{ gap: 5, marginTop: 7, flexWrap: "wrap" }}>
-                          {kids.slice(0, 5).map((k) => (
-                            <span key={k.category + k.label} className="tag w">
-                              {k.label}
-                              {k.count > 1 ? ` ×${k.count}` : ""}
-                            </span>
-                          ))}
-                          {s.ports.slice(0, 3).map((p) => (
-                            <span key={p} className="port">:{p}</span>
-                          ))}
+                  <div key={s.pid}>
+                    <div className={`tr click${isOpen ? " open" : ""}`} onClick={() => setOpen(isOpen ? null : s.pid)}>
+                      <div className="cell">
+                        <Icon name="chevron" className="chev" />
+                        <Kind category="agent" />
+                        <div style={{ minWidth: 0 }}>
+                          <div className="t ellipsis">{name}</div>
+                          <div className="meta ellipsis">
+                            {kinds.size > 1 ? `${s.label} · ` : ""}
+                            {helpers ? `${helpers} helper${helpers === 1 ? "" : "s"}` : "no helpers"}
+                            {s.ports.length ? ` · ${s.ports.length} port${s.ports.length === 1 ? "" : "s"}` : ""}
+                          </div>
                         </div>
-                      ) : null}
+                      </div>
+                      <span className="meta ellipsis">{s.host}</span>
+                      <span className="num meta">{ago(s.started)}</span>
+                      <span className="num">{cores(s.cores)}</span>
+                      <div className="val">
+                        <span className="num">{mem(s.mem)}</span>
+                        <Bar frac={s.mem / maxMem} />
+                      </div>
                     </div>
-                    <span className="v">{cores(s.cores)}</span>
-                    <span className="v">{mem(s.mem)}</span>
+                    {isOpen ? (
+                      <>
+                        {kids.map((k) => (
+                          <div key={k.category + k.label} className="tr child click" onClick={() => go("processes", k.label)}>
+                            <div className="cell" style={{ paddingLeft: 58 }}>
+                              <span className="dot" style={{ background: tint(k.category, 0.9) }} />
+                              <span className="ellipsis">{k.label}</span>
+                              {k.count > 1 ? <span className="meta">×{k.count}</span> : null}
+                            </div>
+                            <span className="meta">{CATEGORY_TITLES[k.category]}</span>
+                            <span />
+                            <span />
+                            <span />
+                          </div>
+                        ))}
+                        {s.ports.length ? (
+                          <div className="tr child">
+                            <div className="cell" style={{ paddingLeft: 58 }}>
+                              <span className="meta">Listening on</span>
+                              {s.ports.map((p) => (
+                                <span key={p} className="port">:{p}</span>
+                              ))}
+                            </div>
+                          </div>
+                        ) : null}
+                        {s.cwd ? (
+                          <div className="tr child">
+                            <span className="mono dim ellipsis" style={{ paddingLeft: 58 }}>{s.cwd}</span>
+                          </div>
+                        ) : null}
+                      </>
+                    ) : null}
                   </div>
                 );
               })}
             </div>
           </div>
+        </div>
 
-          {dupes.map((f) => (
-            <div key={f.id} className="g gp row" style={{ marginTop: 12, padding: "14px 18px" }}>
-              <span className="num" style={{ fontSize: 22 }}>{f.value}</span>
-              <span className="m" style={{ color: "rgba(255,255,255,.85)" }}>{f.text}</span>
+        <div style={{ display: "flex", flexDirection: "column", gap: 12, minHeight: 0 }}>
+          <div className="pane">
+            <div className="pane-h">
+              <span className="pane-t">Where they run</span>
+              <span className="sp" />
+              <span className="pane-s">{hosts.size} place{hosts.size === 1 ? "" : "s"}</span>
             </div>
-          ))}
-        </>
-      )}
-    </>
+            <div style={{ paddingBottom: 10 }}>
+              {[...hosts.entries()].sort((a, b) => b[1].mem - a[1].mem).map(([host, h]) => (
+                <div key={host} className="mini">
+                  <div style={{ minWidth: 0 }}>
+                    <div className="ellipsis strong">{host}</div>
+                    <div className="meta">{h.n} session{h.n === 1 ? "" : "s"} · {cores(h.cores)} cores</div>
+                  </div>
+                  <Bar frac={h.mem / totalMem} />
+                  <span className="num strong">{mem(h.mem)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="pane fill">
+            <div className="pane-h">
+              <span className="pane-t">Started once per session</span>
+              <span className="sp" />
+              <span className="pane-s">{dupes.length || "none"}</span>
+            </div>
+            {dupes.length === 0 ? (
+              <div className="empty">No helper is running once per session.</div>
+            ) : (
+              <div className="scroll" style={{ paddingBottom: 6 }}>
+                {dupes.map((f) => (
+                  <div key={f.id} className="find" style={{ gridTemplateColumns: "40px 1fr" }}>
+                    <span className="n">{f.value}</span>
+                    <span className="x">{f.text}</span>
+                  </div>
+                ))}
+                <div className="meta" style={{ padding: "8px 16px 4px", lineHeight: 1.45 }}>
+                  Each session starts its own copy of these helpers (usually MCP servers). One shared copy would use less memory.
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }

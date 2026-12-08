@@ -1,32 +1,58 @@
 import { useMemo, useState } from "react";
-import { CATEGORY_ICON, Icon, Live, useAction } from "../components/ui";
+import { Bar, Icon, Kind, Search, Seg, Status, useAction } from "../components/ui";
 import { CATEGORY_TITLES, cores, mem } from "../format";
-import type { Category, Group, Snapshot } from "../types";
+import { mergeByLabel, type Thing } from "../model";
+import type { Category, Snapshot } from "../types";
 
-export function Processes({ snap, onChanged }: { snap: Snapshot; onChanged: () => void }) {
+type Sort = "cores" | "mem";
+const COLS = "minmax(0, 1fr) 110px 92px 92px 84px";
+
+export function Processes({ snap, initialQuery, onChanged }: { snap: Snapshot; initialQuery: string; onChanged: () => void }) {
   const [filter, setFilter] = useState<Category | "all">("all");
-  const [open, setOpen] = useState<string | null>(null);
+  const [sort, setSort] = useState<Sort>("mem");
+  const [query, setQuery] = useState(initialQuery);
+  const [open, setOpen] = useState<string | null>(initialQuery || null);
   const action = useAction(onChanged);
 
-  // Chips come from what is actually running, never a fixed list.
-  const cats = snap.categories.filter((c) => c.count > 0);
-  const agentProject = useMemo(() => {
+  const agentName = useMemo(() => {
     const m = new Map<number, string>();
-    for (const a of snap.agents) m.set(a.pid, `${a.label}${a.project ? ` · ${a.project}` : ""}`);
+    for (const a of snap.agents) m.set(a.pid, a.project ?? a.label);
     return m;
   }, [snap.agents]);
 
-  const groups = snap.groups.filter((g) => filter === "all" || g.category === filter);
-  const shown = filter === "all" ? collapseSmall(groups) : groups;
+  // Chips come from what is actually running, never a fixed list.
+  const cats = snap.categories.filter((c) => c.count > 0);
+  const q = query.trim().toLowerCase();
+
+  let things = mergeByLabel(snap.groups.filter((g) => filter === "all" || g.category === filter));
+  if (q) {
+    things = things
+      .map((t) => {
+        if (t.label.toLowerCase().includes(q) || t.projects.some((p) => p.toLowerCase().includes(q))) return t;
+        const procs = t.procs.filter((p) => p.name.toLowerCase().includes(q) || String(p.pid) === q);
+        return procs.length ? { ...t, procs } : null;
+      })
+      .filter((t): t is Thing => t !== null);
+  } else if (filter === "all") {
+    things = collapseSmall(things);
+  }
+  things.sort((a, b) => (sort === "cores" ? b.cores - a.cores : b.mem - a.mem));
+  const maxC = Math.max(...things.map((t) => t.cores), 0.01);
+  const maxM = Math.max(...things.map((t) => t.mem), 1);
 
   return (
-    <>
-      <div className="head">
-        <div className="h1">Processes</div>
-        <Live ts={snap.ts} label={`${snap.process_count} running`} />
+    <div className="page">
+      <div className="top">
+        <div className="title">Processes</div>
+        <span className="sp" />
+        <Search value={query} onChange={setQuery} placeholder="Search apps, projects, processes" />
+        <Seg value={sort} onChange={setSort} options={[{ id: "mem", label: "Memory" }, { id: "cores", label: "CPU" }]} />
       </div>
-      <div className="chips" style={{ marginBottom: 14 }}>
-        <button className={`chip${filter === "all" ? " on" : ""}`} onClick={() => setFilter("all")}>All</button>
+
+      <div className="chips">
+        <button className={`chip${filter === "all" ? " on" : ""}`} onClick={() => setFilter("all")}>
+          All<b>{snap.process_count}</b>
+        </button>
         {cats.map((c) => (
           <button key={c.category} className={`chip${filter === c.category ? " on" : ""}`} onClick={() => setFilter(c.category)}>
             {c.title}
@@ -35,130 +61,167 @@ export function Processes({ snap, onChanged }: { snap: Snapshot; onChanged: () =
         ))}
       </div>
 
-      <div className="r head-row m">
-        <span>Grouped automatically</span>
-        <span>Cores</span>
-        <span>Memory</span>
-      </div>
-      <div className="g" style={{ padding: "4px 16px 6px" }}>
-        <div className="list">
-          {shown.map((g) => {
-            const key = g.category + "/" + g.label;
-            const isOpen = open === key;
-            return (
-              <GroupRows
-                key={key}
-                g={g}
-                open={isOpen}
-                toggle={() => setOpen(isOpen ? null : key)}
-                agentProject={agentProject}
-                onKill={(pid, name) => action.ask(`Stop ${name}`, { action: "kill", pid })}
-                onKillGroup={() => action.ask(`Stop all of ${g.label}`, { action: "kill-group", label: g.label })}
-              />
-            );
-          })}
+      <div className="pane fill">
+        <div className="tbl" style={{ ["--cols" as string]: COLS }}>
+          <div className="th">
+            <span>{things.length} groups · grouped automatically</span>
+            <span>Kind</span>
+            <span className="num">CPU</span>
+            <span className="num">Memory</span>
+            <span />
+          </div>
+          <div className="scroll">
+            {things.length === 0 ? (
+              <div className="empty">Nothing matches “{query}”.</div>
+            ) : (
+              things.map((t) => (
+                <Rows
+                  key={t.key}
+                  t={t}
+                  open={open === t.key || (!!q && t.procs.length <= 3)}
+                  toggle={() => setOpen(open === t.key ? null : t.key)}
+                  maxC={maxC}
+                  maxM={maxM}
+                  agentName={agentName}
+                  onKill={(pid, name) => action.ask(`Stop ${name}`, { action: "kill", pid })}
+                  onKillAll={() => action.ask(`Stop all of ${t.label}`, { action: "kill-group", label: t.label })}
+                />
+              ))
+            )}
+          </div>
+          <div className="th" style={{ boxShadow: "inset 0 0.5px 0 var(--hair-2)" }}>
+            <span>
+              {snap.process_count} processes · {cores(snap.cpu.busy)} of {snap.cpu.cores} cores busy
+            </span>
+            <span />
+            <span className="num">{cores(things.reduce((a, t) => a + t.cores, 0))}</span>
+            <span className="num">{mem(things.reduce((a, t) => a + t.mem, 0))}</span>
+            <Status ts={snap.ts} label="Live" />
+          </div>
         </div>
       </div>
       {action.element}
-    </>
+    </div>
   );
 }
 
-function GroupRows({
-  g,
+function Rows({
+  t,
   open,
   toggle,
-  agentProject,
+  maxC,
+  maxM,
+  agentName,
   onKill,
-  onKillGroup,
+  onKillAll,
 }: {
-  g: Group;
+  t: Thing;
   open: boolean;
   toggle: () => void;
-  agentProject: Map<number, string>;
+  maxC: number;
+  maxM: number;
+  agentName: Map<number, string>;
   onKill: (pid: number, name: string) => void;
-  onKillGroup: () => void;
+  onKillAll: () => void;
 }) {
-  const sub = [
-    g.count > 1 ? `${g.count} processes` : null,
-    g.projects.length ? g.projects.slice(0, 2).join(", ") : null,
-    g.ports.length ? `${g.ports.length} port${g.ports.length > 1 ? "s" : ""}` : null,
-  ]
+  const canAct = t.category !== "system" && !t.key.startsWith("other:");
+  const procs = [...t.procs].sort((a, b) => b.mem - a.mem);
+  const meta = [t.count > 1 ? plural(t.count, "process", "processes") : null, t.projects.slice(0, 2).join(", ") || null, t.ports.length ? plural(new Set(t.ports).size, "port") : null]
     .filter(Boolean)
     .join(" · ");
-  const canAct = g.category !== "system";
   return (
     <>
-      <div className={`r clickable${open ? " sel" : ""}`} onClick={toggle}>
-        <div className="row">
-          <span className="ico"><Icon name={CATEGORY_ICON[g.category]} /></span>
-          <div style={{ minWidth: 0 }}>
-            <div className="row" style={{ gap: 8 }}>
-              <span className="tb ellipsis">{g.label}</span>
-              {g.orphans > 0 ? <span className="tag">{g.orphans} orphaned</span> : null}
-            </div>
-            <div className="m ellipsis">{CATEGORY_TITLES[g.category]}{sub ? ` · ${sub}` : ""}</div>
-          </div>
+      <div className={`tr click${open ? " open" : ""}`} onClick={toggle}>
+        <div className="cell">
+          <Icon name="chevron" className="chev" />
+          <Kind category={t.category} />
+          <span className="t ellipsis">{t.label}</span>
+          {t.orphans > 0 ? <span className="tag alert">{t.orphans} orphaned</span> : null}
+          <span className="meta ellipsis">{meta}</span>
         </div>
-        <span className="v">{cores(g.cores)}</span>
-        <span className="v">{mem(g.mem)}</span>
+        <span className="meta ellipsis">{CATEGORY_TITLES[t.category]}</span>
+        <Value text={cores(t.cores)} frac={t.cores / maxC} />
+        <Value text={mem(t.mem)} frac={t.mem / maxM} />
+        <div className="act" onClick={(e) => e.stopPropagation()}>
+          {canAct ? (
+            t.count > 1 ? (
+              <button className="btn glass sm" onClick={onKillAll}>Stop all</button>
+            ) : (
+              <button className="btn glass sm" onClick={() => onKill(t.procs[0].pid, t.label)}>Stop</button>
+            )
+          ) : null}
+        </div>
       </div>
-      {open
-        ? g.procs.slice(0, 12).map((p) => (
-            <div key={p.pid} className="r ind">
-              <div className="row">
-                <span className="t ellipsis" title={p.path}>{p.name}</span>
+      {open && t.count > 1
+        ? procs.slice(0, 20).map((p) => (
+            <div key={p.pid} className="tr child">
+              <div className="cell" style={{ paddingLeft: 58 }}>
+                <span className="ellipsis" title={p.path}>{p.name}</span>
+                <span className="mono dim">{p.pid}</span>
                 {p.ports.slice(0, 3).map((port) => (
                   <span key={port} className="port">:{port}</span>
                 ))}
-                {p.agent !== null && agentProject.has(p.agent) ? <span className="tag w">{agentProject.get(p.agent)}</span> : null}
-                {p.orphan ? <span className="tag">No parent</span> : null}
-                <span className="sp" />
-                {canAct ? (
-                  <button className="btn ghost small" onClick={() => onKill(p.pid, p.name)}>Stop</button>
-                ) : null}
+                {p.agent !== null && agentName.has(p.agent) ? <span className="tag">from {agentName.get(p.agent)}</span> : null}
+                {p.orphan ? <span className="tag alert">no parent</span> : null}
               </div>
-              <span className="v">{cores(p.cores)}</span>
-              <span className="m">{mem(p.mem)}</span>
+              <span />
+              <span className="num">{cores(p.cores)}</span>
+              <span className="num">{mem(p.mem)}</span>
+              <div className="act">
+                {canAct ? <button className="btn glass sm" onClick={() => onKill(p.pid, p.name)}>Stop</button> : null}
+              </div>
             </div>
           ))
         : null}
-      {open && g.procs.length > 12 ? (
-        <div className="r ind m">
-          <span>+ {g.procs.length - 12} more</span>
-          <span />
-          <span />
-        </div>
-      ) : null}
-      {open && canAct && g.count > 1 && !g.label.startsWith("Other ") ? (
-        <div className="row ind" style={{ justifyContent: "flex-end" }}>
-          <button className="btn ghost small" onClick={onKillGroup}>Stop all {g.count}</button>
+      {open && procs.length > 20 ? (
+        <div className="tr child">
+          <span className="meta" style={{ paddingLeft: 58 }}>and {procs.length - 20} more</span>
         </div>
       ) : null}
     </>
   );
 }
 
-/** In the "All" view, tiny groups fold into one line per category so the list stays short. */
-function collapseSmall(groups: Group[]): Group[] {
-  const big: Group[] = [];
-  const small = new Map<Category, Group>();
-  for (const g of groups) {
-    if (g.cores >= 0.05 || g.mem >= 400 * 2 ** 20 || g.orphans > 0 || g.category === "agent") {
-      big.push(g);
+function Value({ text, frac }: { text: string; frac: number }) {
+  return (
+    <div className="val">
+      <span className="num">{text}</span>
+      <Bar frac={frac} />
+    </div>
+  );
+}
+
+/** In the "All" view, small groups fold into one row per kind so the list stays readable. */
+function collapseSmall(things: Thing[]): Thing[] {
+  const big: Thing[] = [];
+  const small = new Map<Category, Thing>();
+  for (const t of things) {
+    if (t.cores >= 0.05 || t.mem >= 300 * 2 ** 20 || t.orphans > 0 || t.category === "agent") {
+      big.push(t);
       continue;
     }
-    const s = small.get(g.category);
+    const s = small.get(t.category);
     if (s) {
-      s.cores += g.cores;
-      s.mem += g.mem;
-      s.count += g.count;
-      s.procs.push(...g.procs);
-      s.ports.push(...g.ports);
+      s.cores += t.cores;
+      s.mem += t.mem;
+      s.count += t.count;
+      s.procs.push(...t.procs);
+      s.ports.push(...t.ports);
     } else {
-      small.set(g.category, { ...g, label: `Other ${CATEGORY_TITLES[g.category].toLowerCase()}`, procs: [...g.procs], ports: [...g.ports], projects: [] });
+      small.set(t.category, {
+        ...t,
+        key: `other:${t.category}`,
+        label: `Other ${CATEGORY_TITLES[t.category].toLowerCase()}`,
+        procs: [...t.procs],
+        ports: [...t.ports],
+        projects: [],
+      });
     }
   }
-  const rest = [...small.values()].map((g) => ({ ...g, procs: g.procs.sort((a, b) => b.cores - a.cores) }));
-  return [...big, ...rest].sort((a, b) => b.cores - a.cores);
+  return [...big, ...small.values()];
+}
+
+
+function plural(n: number, one: string, many = `${one}s`) {
+  return `${n} ${n === 1 ? one : many}`;
 }

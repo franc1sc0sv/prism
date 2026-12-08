@@ -26,7 +26,11 @@ async function mock<T>(cmd: string, _args?: Record<string, unknown>): Promise<T>
     const res = await fetch("/sample-snapshot.json");
     return (await res.json()) as T;
   }
-  if (cmd === "history") return [] as T;
+  if (cmd === "history") {
+    // Optional fixture for UI work; absent in real builds.
+    const res = await fetch("/sample-history.json").catch(() => null);
+    return (res?.ok ? await res.json() : []) as T;
+  }
   if (cmd === "act") return { action: "preview", preview: [] } as T;
   return true as T;
 }

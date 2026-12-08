@@ -1,27 +1,51 @@
-import { useState } from "react";
-import type { Screen } from "../App";
-import { Live, Track, useAction } from "../components/ui";
+import type { Screen, Series } from "../App";
+import { Bar, Spark, Status, Treemap, tint, useAction, type TreeItem } from "../components/ui";
 import { cores, disk, mem, rate } from "../format";
+import { describe, mergeByLabel } from "../model";
 import type { Finding, Snapshot } from "../types";
 
-type By = "cores" | "mem";
+const GIB = 2 ** 30;
 
-export function Overview({ snap, go, onChanged }: { snap: Snapshot; go: (s: Screen) => void; onChanged: () => void }) {
-  const [by, setBy] = useState<By>("cores");
+export function Overview({
+  snap,
+  series,
+  go,
+  onChanged,
+}: {
+  snap: Snapshot;
+  series: Series;
+  go: (s: Screen, q?: string) => void;
+  onChanged: () => void;
+}) {
   const action = useAction(onChanged);
-  const { cpu, memory: m, disk: d } = snap;
+  const { cpu, memory: m, disk: d, net } = snap;
+  const things = mergeByLabel(snap.groups);
 
-  // Merge groups that are the same thing seen from two sides (an app and the VM it runs).
-  const merged = new Map<string, { label: string; cores: number; mem: number }>();
-  for (const g of snap.groups) {
-    if (g.category === "system" && by === "cores") continue;
-    const m = merged.get(g.label) ?? { label: g.label, cores: 0, mem: 0 };
-    m.cores += g.cores;
-    m.mem += g.mem;
-    merged.set(g.label, m);
-  }
-  const top = [...merged.values()].sort((a, b) => (by === "cores" ? b.cores - a.cores : b.mem - a.mem)).slice(0, 6);
-  const topMax = Math.max(...top.map((g) => (by === "cores" ? g.cores : g.mem)), 0.0001);
+  // Memory map: the biggest holders, then everything else as one block.
+  const byMem = [...things].sort((a, b) => b.mem - a.mem);
+  const shown = byMem.slice(0, 18).filter((t) => t.mem > 0);
+  const rest = byMem.slice(shown.length).reduce((a, t) => a + t.mem, 0);
+  const tiles: TreeItem[] = shown.map((t) => ({
+    key: t.key,
+    value: t.mem,
+    label: t.label,
+    sub: `${mem(t.mem)} · ${cores(t.cores)} cores`,
+    detail: describe(t),
+    category: t.category,
+  }));
+  if (rest > 0) tiles.push({ key: "rest", value: rest, label: "Everything else", sub: mem(rest), category: "background" });
+
+  const byCpu = [...things].sort((a, b) => b.cores - a.cores).slice(0, 12);
+  const cpuMax = Math.max(byCpu[0]?.cores ?? 0, 0.01);
+
+  const pressure = m.pressure >= 2 ? "Critical pressure" : m.pressure === 1 ? "Under pressure" : "Pressure normal";
+  const free = Math.max(0, m.total - m.used - m.cached);
+  const parts = [
+    { label: "Apps", v: m.app, c: "rgba(201,195,255,0.9)" },
+    { label: "System", v: m.wired, c: "rgba(235,238,245,0.7)" },
+    { label: "Compressed", v: m.compressed, c: "rgba(255,206,178,0.85)" },
+    { label: "Cached files", v: m.cached, c: "rgba(190,196,214,0.38)" },
+  ];
 
   function onFinding(f: Finding) {
     const a = f.action ?? "";
@@ -35,110 +59,156 @@ export function Overview({ snap, go, onChanged }: { snap: Snapshot; go: (s: Scre
   }
 
   return (
-    <>
-      <div className="head">
-        <div className="h1">Overview</div>
-        <Live ts={snap.ts} label={`Live · ${snap.process_count} processes`} />
+    <div className="page">
+      <div className="top">
+        <div className="title">Overview</div>
+        <span className="sp" />
+        <Status ts={snap.ts} label={`Live · ${snap.process_count} processes`} />
       </div>
 
-      <div className="g gp" style={{ display: "grid", gridTemplateColumns: "1fr 1px 1fr 1px 1fr", gap: 22, padding: 20 }}>
-        <div>
-          <div className="lb">CPU</div>
-          <div className="num" style={{ margin: "8px 0 12px" }}>
+      <div className="grid" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))", height: 128, flexShrink: 0 }}>
+        <div className="pane stat">
+          <div className="row1">
+            <span className="lbl">CPU</span>
+            <span className="meta">{cpu.cores} cores</span>
+          </div>
+          <div className="big">
             {cores(cpu.busy)}
-            <small>/ {cpu.cores} cores</small>
+            <small>busy</small>
           </div>
-          <Track frac={cpu.busy / cpu.cores} hot={cpu.busy / cpu.cores > 0.7} />
-          <div className="m" style={{ marginTop: 8 }}>
-            {Math.round((cpu.busy / cpu.cores) * 100)}% of the machine
-          </div>
+          <Spark className="spark" values={series.cpu} max={cpu.cores * 0.5} />
         </div>
-        <div className="divider" />
-        <div>
-          <div className="lb">Memory</div>
-          <div className="num" style={{ margin: "8px 0 12px" }}>
-            {(m.used / 2 ** 30).toFixed(1)}
-            <small>/ {Math.round(m.total / 2 ** 30)} GB</small>
+        <div className="pane stat">
+          <div className="row1">
+            <span className="lbl">Memory</span>
+            <span className="meta" style={m.pressure ? { color: "var(--alert)" } : undefined}>{pressure}</span>
           </div>
-          <Track frac={m.used / m.total} hot={m.pressure > 0} />
-          <div className="m" style={{ marginTop: 8 }}>
-            {m.swap_used > 2 ** 30 ? `+ ${mem(m.swap_used)} swap` : m.pressure > 0 ? "Under pressure" : "Pressure normal"}
+          <div className="big">
+            {(m.used / GIB).toFixed(1)}
+            <small>of {Math.round(m.total / GIB)} GB</small>
           </div>
+          <Spark className="spark" values={series.mem} max={m.total} />
         </div>
-        <div className="divider" />
-        <div>
-          <div className="lb">Disk</div>
-          <div className="num" style={{ margin: "8px 0 12px" }}>
-            {Math.round(d.used / 1e9)}
-            <small>/ {disk(d.total)}</small>
+        <div className="pane stat">
+          <div className="row1">
+            <span className="lbl">Disk</span>
+            <span className="meta">{disk(d.used)} used</span>
           </div>
-          <Track frac={d.used / d.total} hot={d.free / d.total < 0.1} />
-          <div className="m" style={{ marginTop: 8 }}>
-            {disk(d.free)} free · ↓ {rate(snap.net.rx_rate)}
+          <div className="big">
+            {disk(d.free).split(" ")[0]}
+            <small>{disk(d.free).split(" ")[1]} free</small>
           </div>
-        </div>
-      </div>
-
-      <div className="grid2" style={{ marginTop: 12 }}>
-        <div className="g">
-          <div className="row" style={{ marginBottom: 14 }}>
-            <div className="tb">Where it goes</div>
-            <span className="sp" />
-            <div className="chips">
-              <button className={`chip${by === "cores" ? " on" : ""}`} onClick={() => setBy("cores")}>Cores</button>
-              <button className={`chip${by === "mem" ? " on" : ""}`} onClick={() => setBy("mem")}>Memory</button>
+          <div style={{ marginTop: "auto", paddingBottom: 18 }}>
+            <Bar frac={d.used / d.total} alert={d.free / d.total < 0.1} />
+            <div className="meta" style={{ marginTop: 7 }}>
+              {Math.round((d.free / d.total) * 100)}% of {disk(d.total)} left
             </div>
           </div>
-          <div className="stack" style={{ gap: 13 }}>
-            {top.map((g, i) => {
-              const val = by === "cores" ? g.cores : g.mem;
-              return (
-                <div key={g.label}>
-                  <div className="row" style={{ marginBottom: 6 }}>
-                    <span className="t ellipsis">{g.label}</span>
-                    <span className="sp" />
-                    <span className="v">{by === "cores" ? cores(g.cores) : mem(g.mem)}</span>
-                  </div>
-                  <Track frac={val / topMax} hot={i === 0 && by === "cores" && g.cores > cpu.cores * 0.25} />
-                </div>
-              );
-            })}
+        </div>
+        <div className="pane stat">
+          <div className="row1">
+            <span className="lbl">Network</span>
+            <span className="meta">↑ {rate(net.tx_rate)}</span>
           </div>
+          <div className="big">
+            {rate(net.rx_rate).split(" ")[0]}
+            <small>{rate(net.rx_rate).split(" ")[1]} down</small>
+          </div>
+          <Spark className="spark" values={series.rx} />
+        </div>
+      </div>
+
+      <div className="grid fill" style={{ gridTemplateColumns: "minmax(0, 1.7fr) minmax(280px, 1fr)" }}>
+        <div className="pane">
+          <div className="pane-h">
+            <span className="pane-t">Where your memory goes</span>
+            <span className="sp" />
+            <span className="pane-s">
+              {mem(m.used)} in use{m.swap_used > 0.25 * GIB ? ` · ${mem(m.swap_used)} swapped to disk` : ""}
+            </span>
+          </div>
+          <div className="pane-b" style={{ paddingBottom: 0 }}>
+            <div className="memseg">
+              {parts.map((p) => (
+                <i key={p.label} style={{ width: `${(p.v / m.total) * 100}%`, background: p.c }} />
+              ))}
+            </div>
+            <div className="legend">
+              {parts.map((p) => (
+                <span key={p.label}>
+                  <i style={{ background: p.c }} />
+                  {p.label} <b>{mem(p.v)}</b>
+                </span>
+              ))}
+              <span>
+                <i style={{ background: "rgba(255,255,255,0.1)" }} />
+                Free <b>{mem(free)}</b>
+              </span>
+            </div>
+          </div>
+          <Treemap items={tiles} onPick={(t) => t.key !== "rest" && go("processes", t.label)} />
         </div>
 
-        <div className="g" style={{ display: "flex", flexDirection: "column" }}>
-          <div className="tb" style={{ marginBottom: 6 }}>Needs attention</div>
-          {snap.findings.length === 0 ? (
-            <div className="empty">Nothing stands out. Your Mac looks healthy.</div>
-          ) : (
-            <div className="list" style={{ flex: 1 }}>
-              {snap.findings.slice(0, 5).map((f) => (
-                <div key={f.id} className="row clickable" onClick={() => onFinding(f)} style={{ padding: "10px 4px" }}>
-                  <FindingValue value={f.value} />
-                  <span className="m" style={{ color: "rgba(255,255,255,.78)" }}>{f.text}</span>
-                  {f.level === "high" ? <span className="dot" style={{ background: "var(--alert)", boxShadow: "0 0 8px var(--alert)" }} /> : null}
+        <div style={{ display: "flex", flexDirection: "column", gap: 12, minHeight: 0 }}>
+          <div className="pane fill">
+            <div className="pane-h">
+              <span className="pane-t">Using CPU now</span>
+              <span className="sp" />
+              <span className="pane-s">cores</span>
+            </div>
+            <div className="scroll" style={{ paddingBottom: 8 }}>
+              {byCpu.map((t) => (
+                <div key={t.key} className="mini tr click" onClick={() => go("processes", t.label)} style={{ minHeight: 0 }}>
+                  <div className="cell">
+                    <span className="dot" style={{ background: tint(t.category, 0.9) }} />
+                    <div style={{ minWidth: 0 }}>
+                      <div className="ellipsis strong">{t.label}</div>
+                      <div className="meta ellipsis">{describe(t)}</div>
+                    </div>
+                  </div>
+                  <Bar frac={t.cores / cpuMax} />
+                  <span className="num strong">{cores(t.cores)}</span>
                 </div>
               ))}
             </div>
-          )}
+          </div>
+
+          <div className="pane fill">
+            <div className="pane-h">
+              <span className="pane-t">Needs attention</span>
+              <span className="sp" />
+              <span className="pane-s">{snap.findings.length || "All clear"}</span>
+            </div>
+            {snap.findings.length === 0 ? (
+              <div className="empty">Nothing stands out. Your Mac looks healthy.</div>
+            ) : (
+              <div className="scroll" style={{ paddingBottom: 6 }}>
+                {snap.findings.map((f) => {
+                  const [n, ...unit] = f.value.split(" ");
+                  const clean = f.action?.startsWith("clean:");
+                  return (
+                    <div key={f.id} className="find">
+                      <span className="n" style={f.level === "high" ? { color: "var(--alert)" } : undefined}>
+                        {n}
+                        {unit.length ? <small>{unit.join(" ")}</small> : null}
+                      </span>
+                      <span className="x">{f.text}</span>
+                      {f.action ? (
+                        <button className={`btn sm${clean ? "" : " glass"}`} onClick={() => onFinding(f)}>
+                          {clean ? "Clean up" : "Show"}
+                        </button>
+                      ) : (
+                        <span />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </div>
-
-      <div className="row m" style={{ marginTop: 14, justifyContent: "center", fontSize: 11 }}>
-        Prism uses {snap.own.cores.toFixed(3)} cores · {mem(snap.own.mem)} · {snap.own.tick_ms.toFixed(0)} ms per sample
-      </div>
       {action.element}
-    </>
-  );
-}
-
-/** "19 GB" → big "19" + small "GB", so every value lines up. */
-function FindingValue({ value }: { value: string }) {
-  const [n, ...unit] = value.split(" ");
-  return (
-    <span className="num" style={{ fontSize: 20, minWidth: 64, whiteSpace: "nowrap" }}>
-      {n}
-      {unit.length ? <small style={{ fontSize: 11 }}>{unit.join(" ")}</small> : null}
-    </span>
+    </div>
   );
 }

@@ -1,25 +1,38 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { Live, Sparkline } from "../components/ui";
-import { cores, mem } from "../format";
+import { Bar, Chart, Seg, tint } from "../components/ui";
+import { CATEGORY_TITLES, cores, mem, rate } from "../format";
 import type { HistoryPoint, Snapshot } from "../types";
 
-const RANGES = [
-  { id: "1h", label: "1 hour", secs: 3600 },
-  { id: "24h", label: "24 hours", secs: 86400 },
-  { id: "7d", label: "7 days", secs: 7 * 86400 },
-  { id: "90d", label: "90 days", secs: 90 * 86400 },
+type Range = "1h" | "24h" | "7d" | "90d";
+type Metric = "cpu" | "mem" | "swap" | "rx";
+
+const RANGES: { id: Range; label: string; secs: number; words: string }[] = [
+  { id: "1h", label: "1 h", secs: 3600, words: "the last hour" },
+  { id: "24h", label: "24 h", secs: 86400, words: "the last day" },
+  { id: "7d", label: "7 d", secs: 7 * 86400, words: "the last week" },
+  { id: "90d", label: "90 d", secs: 90 * 86400, words: "the last 90 days" },
+];
+
+const METRICS: { id: Metric; label: string; fmt: (v: number) => string }[] = [
+  { id: "cpu", label: "CPU", fmt: (v) => `${cores(v)}` },
+  { id: "mem", label: "Memory", fmt: (v) => mem(v) },
+  { id: "swap", label: "Swap", fmt: (v) => mem(v) },
+  { id: "rx", label: "Network", fmt: (v) => rate(v) },
 ];
 
 export function History({ snap }: { snap: Snapshot }) {
-  const [range, setRange] = useState(RANGES[0]);
+  const [range, setRange] = useState<Range>("1h");
+  const [metric, setMetric] = useState<Metric>("mem");
   const [points, setPoints] = useState<HistoryPoint[]>([]);
+  const r = RANGES.find((x) => x.id === range)!;
+  const mt = METRICS.find((x) => x.id === metric)!;
 
   useEffect(() => {
     let live = true;
     const load = () =>
       api
-        .history(Math.floor(Date.now() / 1000) - range.secs)
+        .history(Math.floor(Date.now() / 1000) - r.secs)
         .then((p) => live && setPoints(p))
         .catch(() => {});
     load();
@@ -28,73 +41,95 @@ export function History({ snap }: { snap: Snapshot }) {
       live = false;
       window.clearInterval(t);
     };
-  }, [range]);
+  }, [r.secs]);
 
-  const peakCpu = points.reduce((a, p) => (p.cpu > a.cpu ? p : a), points[0] ?? null);
-  const peakMem = points.reduce((a, p) => (p.mem > a.mem ? p : a), points[0] ?? null);
+  const series = points.map((p) => ({ t: p.t, v: p[metric] }));
+  const avg = series.reduce((a, p) => a + p.v, 0) / Math.max(series.length, 1);
+  const peak = series.reduce((a, p) => (p.v > a.v ? p : a), series[0] ?? { t: 0, v: 0 });
+  const max = metric === "cpu" ? snap.cpu.cores * 0.5 : metric === "mem" ? snap.memory.total : undefined;
 
-  // Who used the most on average over the range.
-  const totals = new Map<string, number>();
-  for (const p of points) for (const [, label, c] of p.g) totals.set(label, (totals.get(label) ?? 0) + c);
-  const topUsers = [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+  // Average share per group over the range, for whichever of CPU or memory fits the metric.
+  const byMem = metric !== "cpu";
+  const totals = new Map<string, { cat: string; v: number }>();
+  for (const p of points)
+    for (const [cat, label, c, m] of p.g) {
+      const e = totals.get(label) ?? { cat, v: 0 };
+      e.v += byMem ? m : c;
+      totals.set(label, e);
+    }
   const n = Math.max(points.length, 1);
+  const top = [...totals.entries()].map(([label, e]) => ({ label, cat: e.cat, v: e.v / n })).sort((a, b) => b.v - a.v).slice(0, 14);
+  const topMax = Math.max(top[0]?.v ?? 0, 1e-9);
 
   return (
-    <>
-      <div className="head">
-        <div className="h1">History</div>
-        <Live ts={snap.ts} label={`${points.length} samples`} />
-      </div>
-      <div className="chips" style={{ marginBottom: 14 }}>
-        {RANGES.map((r) => (
-          <button key={r.id} className={`chip${range.id === r.id ? " on" : ""}`} onClick={() => setRange(r)}>
-            {r.label}
-          </button>
-        ))}
+    <div className="page">
+      <div className="top">
+        <div className="title">History</div>
+        <span className="sp" />
+        <Seg value={range} onChange={setRange} options={RANGES.map((x) => ({ id: x.id, label: x.label }))} />
       </div>
 
-      <div className="grid2" style={{ gridTemplateColumns: "1fr 1fr" }}>
-        <div className="g">
-          <div className="row" style={{ marginBottom: 10 }}>
-            <div className="tb">CPU</div>
+      <div className="grid fill" style={{ gridTemplateColumns: "minmax(0, 1.9fr) minmax(250px, 1fr)" }}>
+        <div className="pane">
+          <div className="pane-h">
+            <Seg value={metric} onChange={setMetric} options={METRICS.map((x) => ({ id: x.id, label: x.label }))} />
             <span className="sp" />
-            {peakCpu ? <span className="m">peak {cores(peakCpu.cpu)} cores · {when(peakCpu.t)}</span> : null}
+            <span className="pane-s">{points.length} samples</span>
           </div>
-          <Sparkline values={points.map((p) => p.cpu)} max={snap.cpu.cores} height={90} />
-        </div>
-        <div className="g">
-          <div className="row" style={{ marginBottom: 10 }}>
-            <div className="tb">Memory</div>
-            <span className="sp" />
-            {peakMem ? <span className="m">peak {mem(peakMem.mem)} · {when(peakMem.t)}</span> : null}
+          <div className="strip" style={{ padding: "4px 0 12px" }}>
+            <div>
+              <div className="big">{mt.fmt(series[series.length - 1]?.v ?? 0)}</div>
+              <div className="meta">now</div>
+            </div>
+            <div>
+              <div className="big">{mt.fmt(avg)}</div>
+              <div className="meta">average</div>
+            </div>
+            <div>
+              <div className="big">{mt.fmt(peak.v)}</div>
+              <div className="meta">peak{peak.t ? ` · ${when(peak.t)}` : ""}</div>
+            </div>
           </div>
-          <Sparkline values={points.map((p) => p.mem)} max={snap.memory.total} height={90} />
+          <Chart points={series} max={max} format={mt.fmt} />
+          <div style={{ height: 10 }} />
         </div>
-      </div>
 
-      <div className="g" style={{ marginTop: 12 }}>
-        <div className="tb" style={{ marginBottom: 8 }}>Biggest users over {range.label}</div>
-        {topUsers.length === 0 ? (
-          <div className="empty">History builds up while the daemon runs.</div>
-        ) : (
-          <div className="list">
-            {topUsers.map(([label, total]) => (
-              <div key={label} className="row">
-                <span className="t">{label}</span>
-                <span className="sp" />
-                <span className="v">{cores(total / n)}</span>
-                <span className="m">cores on average</span>
-              </div>
-            ))}
+        <div className="pane">
+          <div className="pane-h">
+            <span className="pane-t">Biggest users</span>
+            <span className="sp" />
+            <span className="pane-s">{byMem ? "avg memory" : "avg cores"}</span>
           </div>
-        )}
+          {top.length === 0 ? (
+            <div className="empty">Builds up while Prism runs.</div>
+          ) : (
+            <div className="scroll" style={{ paddingBottom: 8 }}>
+              {top.map((u) => (
+                <div key={u.label} className="mini">
+                  <div className="cell">
+                    <span className="dot" style={{ background: tint(u.cat, 0.9) }} />
+                    <div style={{ minWidth: 0 }}>
+                      <div className="ellipsis strong">{u.label}</div>
+                      <div className="meta">{CATEGORY_TITLES[u.cat] ?? u.cat}</div>
+                    </div>
+                  </div>
+                  <Bar frac={u.v / topMax} />
+                  <span className="num strong">{byMem ? mem(u.v) : cores(u.v)}</span>
+                </div>
+              ))}
+              <div className="meta" style={{ padding: "8px 16px" }}>Over {r.words}.</div>
+            </div>
+          )}
+        </div>
       </div>
-    </>
+    </div>
   );
 }
 
 function when(t: number): string {
   const d = new Date(t * 1000);
   const today = new Date().toDateString() === d.toDateString();
-  return today ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  return today
+    ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleDateString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
 }

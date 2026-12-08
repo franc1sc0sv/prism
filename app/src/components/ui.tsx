@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
-import type { ActionPreview } from "../types";
+import type { ActionPreview, Category } from "../types";
 
 const PATHS: Record<string, ReactNode> = {
   overview: (
@@ -75,6 +75,13 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M8 21h8M12 17v4" />
     </>
   ),
+  search: (
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20 20l-3.5-3.5" />
+    </>
+  ),
+  chevron: <path d="M9 6l6 6-6 6" />,
   question: (
     <>
       <circle cx="12" cy="12" r="9" />
@@ -83,38 +90,90 @@ const PATHS: Record<string, ReactNode> = {
   ),
 };
 
-export function Icon({ name }: { name: string }) {
-  return <svg viewBox="0 0 24 24">{PATHS[name] ?? PATHS.question}</svg>;
+export function Icon({ name, className }: { name: string; className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={`i${className ? ` ${className}` : ""}`}>
+      {PATHS[name] ?? PATHS.question}
+    </svg>
+  );
 }
 
 export const CATEGORY_ICON: Record<string, string> = {
   agent: "agents",
   vm: "vm",
   app: "app",
-  service: "services",
+  service: "container",
   devtool: "tool",
   background: "gear",
   system: "system",
   unclassified: "question",
 };
 
-export function Track({ frac, hot }: { frac: number; hot?: boolean }) {
-  const w = `${Math.max(0, Math.min(1, frac)) * 100}%`;
+/** RGB triple for a category, from the CSS tokens (--k-app etc.). */
+export function tint(category: Category | string, alpha: number): string {
+  return `rgba(var(--k-${category}, 190, 196, 214), ${alpha})`;
+}
+
+/** A small glass tile with the category's icon and tint. */
+export function Kind({ category }: { category: Category | string }) {
   return (
-    <div className="track">
-      <b className={hot ? "hot" : undefined} style={{ width: w }} />
+    <span className="kind" style={{ background: tint(category, 0.2), boxShadow: `inset 0 0 0 0.5px ${tint(category, 0.45)}` }}>
+      <Icon name={CATEGORY_ICON[category] ?? "question"} />
+    </span>
+  );
+}
+
+export function Bar({ frac, alert }: { frac: number; alert?: boolean }) {
+  return (
+    <div className={`bar${alert ? " alert" : ""}`}>
+      <b style={{ width: `${Math.max(0, Math.min(1, frac)) * 100}%` }} />
     </div>
   );
 }
 
-export function Live({ ts, label }: { ts: number; label: string }) {
+export function Status({ ts, label }: { ts: number; label: string }) {
   const stale = "__TAURI_INTERNALS__" in window && ts > 0 && Date.now() / 1000 - ts > 20;
   return (
-    <div className={`live${stale ? " stale" : ""}`}>
+    <div className={`status${stale ? " stale" : ""}`}>
       <i />
       {stale ? "Waiting for data…" : label}
     </div>
   );
+}
+
+export function Seg<T extends string>({ value, options, onChange }: { value: T; options: { id: T; label: string }[]; onChange: (v: T) => void }) {
+  return (
+    <div className="seg">
+      {options.map((o) => (
+        <button key={o.id} className={value === o.id ? "on" : undefined} onClick={() => onChange(o.id)}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Search({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
+  return (
+    <label className="search">
+      <Icon name="search" />
+      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} spellCheck={false} />
+    </label>
+  );
+}
+
+/** Measures an element; charts and the treemap draw at real pixel size. */
+export function useSize<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width, h: e.contentRect.height }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, size] as const;
 }
 
 /** Two-step action: preview what would happen, then confirm. */
@@ -126,8 +185,7 @@ export function useAction(onDone?: () => void) {
   async function ask(title: string, params: Record<string, unknown>) {
     setError(null);
     try {
-      const preview = await api.act(params);
-      setSheet({ params, title, preview });
+      setSheet({ params, title, preview: await api.act(params) });
     } catch (e) {
       setError(String(e));
     }
@@ -147,74 +205,256 @@ export function useAction(onDone?: () => void) {
     }
   }
 
-  const element = sheet ? (
-    <div className="scrim" onClick={() => !busy && setSheet(null)}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="tb" style={{ fontSize: 16 }}>{sheet.title}</div>
-        {sheet.preview.results ? (
-          <>
-            <div className="m" style={{ marginTop: 6 }}>
-              Done. {sheet.preview.results.filter((r) => r.ok).length} of {sheet.preview.results.length} succeeded.
-            </div>
-            <div className="items">
-              {sheet.preview.results.map((r) => (
-                <div key={r.id}>
-                  {r.ok ? "✓" : "✕"} {r.label}
-                  {r.error ? <span className="m"> — {r.error}</span> : null}
-                </div>
-              ))}
-            </div>
-            <div className="row">
-              <span className="sp" />
-              <button className="btn" onClick={() => setSheet(null)}>Close</button>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="m" style={{ marginTop: 6 }}>
-              This will affect {sheet.preview.preview?.length ?? 0} item{(sheet.preview.preview?.length ?? 0) === 1 ? "" : "s"}:
-            </div>
-            <div className="items">
-              {sheet.preview.preview?.map((p) => <div key={p.id}>{p.label}</div>)}
-            </div>
-            <div className="row">
-              <span className="m">Processes get a polite stop first. Files go to the Trash.</span>
-              <span className="sp" />
-              <button className="btn ghost" disabled={busy} onClick={() => setSheet(null)}>Cancel</button>
-              <button className="btn danger" disabled={busy} onClick={confirm}>{busy ? "Working…" : "Confirm"}</button>
-            </div>
-          </>
-        )}
-        {error ? <div className="tag" style={{ marginTop: 10 }}>{error}</div> : null}
+  const close = () => !busy && (setSheet(null), setError(null));
+  const items = sheet?.preview.preview ?? [];
+  const element =
+    sheet || error ? (
+      <div className="scrim" onClick={close}>
+        <div className="sheet" onClick={(e) => e.stopPropagation()}>
+          {!sheet ? (
+            <>
+              <h3>That didn't work</h3>
+              <div className="meta">{error}</div>
+              <div className="foot"><span className="sp" /><button className="btn" onClick={close}>Close</button></div>
+            </>
+          ) : sheet.preview.results ? (
+            <>
+              <h3>{sheet.title}</h3>
+              <div className="meta">
+                Done: {sheet.preview.results.filter((r) => r.ok).length} of {sheet.preview.results.length} succeeded.
+              </div>
+              <div className="items">
+                {sheet.preview.results.map((r) => (
+                  <div key={r.id}>
+                    {r.ok ? "✓" : "✕"} {r.label}
+                    {r.error ? <span className="dim"> · {r.error}</span> : null}
+                  </div>
+                ))}
+              </div>
+              <div className="foot"><span className="sp" /><button className="btn" onClick={close}>Done</button></div>
+            </>
+          ) : (
+            <>
+              <h3>{sheet.title}</h3>
+              {items.length === 0 ? (
+                <div className="meta">Nothing to do right now.</div>
+              ) : (
+                <>
+                  <div className="meta">
+                    {items.length} item{items.length === 1 ? "" : "s"}. Processes get a polite stop first; files go to the Trash.
+                  </div>
+                  <div className="items">{items.map((p) => <div key={p.id}>{p.label}</div>)}</div>
+                </>
+              )}
+              {error ? <div className="tag alert">{error}</div> : null}
+              <div className="foot">
+                <span className="sp" />
+                <button className="btn glass" disabled={busy} onClick={close}>Cancel</button>
+                {items.length ? (
+                  <button className="btn" disabled={busy} onClick={confirm}>{busy ? "Working…" : "Confirm"}</button>
+                ) : null}
+              </div>
+            </>
+          )}
+        </div>
       </div>
-    </div>
-  ) : error ? (
-    <div className="scrim" onClick={() => setError(null)}>
-      <div className="sheet">
-        <div className="tb">Can't do that</div>
-        <div className="m" style={{ marginTop: 8 }}>{error}</div>
-      </div>
-    </div>
-  ) : null;
+    ) : null;
 
   return { ask, element };
 }
 
-export function Sparkline({ values, height = 60, max }: { values: number[]; height?: number; max?: number }) {
-  if (values.length < 2) return <div className="empty" style={{ padding: 12 }}>Collecting…</div>;
-  const hi = max ?? Math.max(...values, 0.0001);
-  const w = 400;
-  const pts = values.map((v, i) => `${(i / (values.length - 1)) * w},${height - (v / hi) * (height - 4) - 2}`);
+/** Area sparkline that stretches to its box. */
+export function Spark({ values, max, className }: { values: number[]; max?: number; className?: string }) {
+  const id = useId();
+  const w = 300;
+  const h = 46;
+  if (values.length < 2) return <svg className={className} viewBox={`0 0 ${w} ${h}`} />;
+  const hi = Math.max(max ?? 0, ...values, 1e-9);
+  const pts = values.map((v, i) => `${((i / (values.length - 1)) * w).toFixed(1)},${(h - (v / hi) * (h - 6) - 1).toFixed(1)}`);
   return (
-    <svg className="spark" viewBox={`0 0 ${w} ${height}`} preserveAspectRatio="none" style={{ height }}>
+    <svg className={className} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
       <defs>
-        <linearGradient id="sg" x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0" stopColor="#c4b5fd" stopOpacity="0.45" />
-          <stop offset="1" stopColor="#c4b5fd" stopOpacity="0" />
+        <linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0" stopColor="#c9c3ff" stopOpacity="0.32" />
+          <stop offset="1" stopColor="#c9c3ff" stopOpacity="0" />
         </linearGradient>
       </defs>
-      <path d={`M0,${height} L${pts.join(" L")} L${w},${height} Z`} fill="url(#sg)" />
-      <polyline points={pts.join(" ")} fill="none" stroke="#ede9fe" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
+      <path d={`M0,${h} L${pts.join(" L")} L${w},${h} Z`} fill={`url(#${id})`} />
+      <polyline points={pts.join(" ")} fill="none" stroke="#e4e0ff" strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
     </svg>
   );
+}
+
+/** Time chart with a light grid and axis labels, drawn at the box's real size. */
+export function Chart({
+  points,
+  max,
+  format,
+}: {
+  points: { t: number; v: number }[];
+  max?: number;
+  format: (v: number) => string;
+}) {
+  const [ref, { w, h }] = useSize<HTMLDivElement>();
+  const id = useId();
+  const padL = 44;
+  const padB = 20;
+  const cw = Math.max(0, w - padL);
+  const ch = Math.max(0, h - padB);
+  let body: ReactNode = null;
+  if (points.length >= 2 && cw > 0 && ch > 0) {
+    const hi = Math.max(max ?? 0, ...points.map((p) => p.v), 1e-9);
+    const t0 = points[0].t;
+    const t1 = points[points.length - 1].t;
+    const x = (t: number) => padL + ((t - t0) / Math.max(1, t1 - t0)) * cw;
+    const y = (v: number) => ch - (v / hi) * (ch - 8);
+    const line = points.map((p) => `${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join(" L");
+    const ticks = [0, 0.5, 1];
+    const times = [t0, (t0 + t1) / 2, t1];
+    body = (
+      <>
+        <defs>
+          <linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0" stopColor="#c9c3ff" stopOpacity="0.3" />
+            <stop offset="1" stopColor="#c9c3ff" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        {ticks.map((f) => (
+          <g key={f}>
+            <line x1={padL} x2={w} y1={y(hi * f)} y2={y(hi * f)} stroke="rgba(255,255,255,0.08)" strokeDasharray={f ? "2 4" : undefined} />
+            <text x={padL - 8} y={y(hi * f) + 3.5} textAnchor="end">{format(hi * f)}</text>
+          </g>
+        ))}
+        {times.map((t, i) => (
+          <text key={i} x={x(t)} y={h - 4} textAnchor={i === 0 ? "start" : i === 2 ? "end" : "middle"}>{clock(t, t1 - t0)}</text>
+        ))}
+        <path d={`M${x(t0)},${ch} L${line} L${x(t1)},${ch} Z`} fill={`url(#${id})`} />
+        <path d={`M${line}`} fill="none" stroke="#e4e0ff" strokeWidth="1.6" strokeLinejoin="round" />
+      </>
+    );
+  }
+  return (
+    <div className="chart" ref={ref}>
+      {points.length < 2 ? <div className="empty" style={{ height: "100%" }}>History builds up while Prism runs.</div> : <svg>{body}</svg>}
+    </div>
+  );
+}
+
+function clock(t: number, span: number): string {
+  const d = new Date(t * 1000);
+  if (span > 2 * 86400) return d.toLocaleDateString([], { month: "short", day: "numeric" });
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+export interface TreeItem {
+  key: string;
+  value: number;
+  label: string;
+  sub?: string;
+  detail?: string;
+  category: string;
+}
+
+/** Squarified treemap: each block's area is its share. Fills its box. */
+export function Treemap({ items, onPick }: { items: TreeItem[]; onPick?: (i: TreeItem) => void }) {
+  const [ref, { w, h }] = useSize<HTMLDivElement>();
+  // Lay out in a unit box with the real aspect ratio, place by percentage:
+  // the map always fills its box exactly, even mid-resize.
+  const aspect = w > 0 && h > 0 ? w / h : 1.6;
+  const rects = squarify(items.map((i) => i.value), 0, 0, aspect, 1);
+  const pw = w || 800;
+  const ph = h || 500;
+  return (
+    <div className="tree" ref={ref}>
+      {rects.map((r, n) => {
+        const it = items[n];
+        const rw = (r.w / aspect) * pw;
+        const rh = r.h * ph;
+        const big = rw > 96 && rh > 56;
+        const mid = rw > 56 && rh > 30;
+        return (
+          <div
+            key={it.key}
+            className="tile"
+            title={`${it.label} · ${it.sub ?? ""}`}
+            onClick={() => onPick?.(it)}
+            style={{
+              left: `calc(${(r.x / aspect) * 100}% + 2px)`,
+              top: `calc(${r.y * 100}% + 2px)`,
+              width: `calc(${(r.w / aspect) * 100}% - 4px)`,
+              height: `calc(${r.h * 100}% - 4px)`,
+              background: `linear-gradient(160deg, ${tint(it.category, 0.3)}, ${tint(it.category, 0.14)})`,
+              boxShadow: `inset 0 0 0 0.5px ${tint(it.category, 0.5)}, inset 0 1px 0 rgba(255,255,255,0.18)`,
+              padding: big ? undefined : "6px 7px",
+            }}
+          >
+            {mid ? (
+              <>
+                <div className="t ellipsis">{it.label}</div>
+                {big ? (
+                  <div>
+                    <div className="v ellipsis">{it.sub}</div>
+                    {it.detail && rh > 76 ? <div className="s ellipsis">{it.detail}</div> : null}
+                  </div>
+                ) : null}
+              </>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+interface Rect { x: number; y: number; w: number; h: number }
+
+function squarify(values: number[], x: number, y: number, w: number, h: number): Rect[] {
+  const total = values.reduce((a, b) => a + b, 0);
+  if (!total) return [];
+  const areas = values.map((v) => (v / total) * w * h);
+  const out: Rect[] = [];
+  const worst = (row: number[], side: number) => {
+    const s = row.reduce((a, b) => a + b, 0);
+    const mx = Math.max(...row);
+    const mn = Math.min(...row);
+    return Math.max((side * side * mx) / (s * s), (s * s) / (side * side * mn));
+  };
+  let i = 0;
+  while (i < areas.length) {
+    const side = Math.min(w, h);
+    const row = [areas[i]];
+    let j = i + 1;
+    while (j < areas.length && worst([...row, areas[j]], side) <= worst(row, side)) row.push(areas[j++]);
+    const s = row.reduce((a, b) => a + b, 0);
+    if (w >= h) {
+      const cw = s / h;
+      let yy = y;
+      for (const a of row) {
+        out.push({ x, y: yy, w: cw, h: a / cw });
+        yy += a / cw;
+      }
+      x += cw;
+      w -= cw;
+    } else {
+      const rh = s / w;
+      let xx = x;
+      for (const a of row) {
+        out.push({ x: xx, y, w: a / rh, h: rh });
+        xx += a / rh;
+      }
+      y += rh;
+      h -= rh;
+    }
+    i = j;
+  }
+  return out;
+}
+
+/** Re-render every few seconds so relative times ("4 min") stay current. */
+export function useTick(ms: number) {
+  const [, set] = useState(0);
+  useEffect(() => {
+    const t = window.setInterval(() => set((n) => n + 1), ms);
+    return () => window.clearInterval(t);
+  }, [ms]);
 }
