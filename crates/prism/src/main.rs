@@ -1,5 +1,8 @@
 //! `prism` — one binary for the daemon, the CLI and the MCP server.
+mod actions;
+mod daemon;
 mod render;
+mod store;
 
 use std::time::Duration;
 
@@ -10,8 +13,25 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).unwrap_or("top");
     match cmd {
+        "daemon" => match args.get(1).map(String::as_str) {
+            Some("install") => daemon::install()?,
+            Some("uninstall") => daemon::uninstall()?,
+            Some("status") => match daemon::request("stats", serde_json::Value::Null) {
+                Some(r) => println!("{}", serde_json::to_string_pretty(&r?)?),
+                None => println!("Prism daemon is not running. Start it with: prism daemon install"),
+            },
+            _ => daemon::run()?,
+        },
+        "history" => {
+            let mins: u64 = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(60);
+            let since = prism_core::snapshot::now().saturating_sub(mins * 60);
+            match daemon::request("history", serde_json::json!({ "since": since })) {
+                Some(r) => println!("{}", serde_json::to_string_pretty(&r?)?),
+                None => anyhow::bail!("history needs the daemon: prism daemon install"),
+            }
+        }
         "top" | "json" | "services" | "agents" | "findings" => {
-            let snap = one_shot();
+            let snap = current();
             match cmd {
                 "json" => println!("{}", serde_json::to_string_pretty(&snap)?),
                 "services" => render::services(&snap),
@@ -28,6 +48,17 @@ fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// The daemon's latest snapshot, or a local one-shot sample if it is not running.
+fn current() -> prism_core::snapshot::Snapshot {
+    if let Some(Ok(v)) = daemon::request("snapshot", serde_json::Value::Null)
+        && let Ok(s) = serde_json::from_value::<prism_core::snapshot::Snapshot>(v)
+        && s.ts > 0
+    {
+        return s;
+    }
+    one_shot()
 }
 
 /// Without a running daemon: sample twice, one second apart, to get CPU rates.
@@ -56,6 +87,9 @@ COMMANDS
   services   Containers and local servers
   agents     AI agent sessions and what they started
   findings   Problems worth fixing
-  json       Full snapshot as JSON"
+  json       Full snapshot as JSON
+  history N  Last N minutes of history (needs the daemon)
+  daemon     Run the background daemon in the foreground
+  daemon install | uninstall | status"
     );
 }

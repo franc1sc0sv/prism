@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::classify::{Category, Classifier, Proc, RulePack};
 use crate::docker::{Container, Docker};
@@ -16,7 +16,7 @@ use crate::ports::{self, Listen};
 use crate::sampler::Sampler;
 use crate::system::{self, Disk, Machine, Memory, NetCounters};
 
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Snapshot {
     pub ts: u64,
     pub machine: Machine,
@@ -35,28 +35,28 @@ pub struct Snapshot {
     pub own: Own,
 }
 
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Cpu {
     pub busy: f64,
     pub cores: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Net {
     pub rx_rate: f64,
     pub tx_rate: f64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CategoryRow {
     pub category: Category,
-    pub title: &'static str,
+    pub title: String,
     pub cores: f64,
     pub mem: u64,
     pub count: usize,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GroupRow {
     pub category: Category,
     pub label: String,
@@ -71,7 +71,7 @@ pub struct GroupRow {
     pub procs: Vec<ProcRow>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProcRow {
     pub pid: i32,
     pub name: String,
@@ -85,7 +85,7 @@ pub struct ProcRow {
     pub orphan: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentSession {
     pub pid: i32,
     pub label: String,
@@ -101,14 +101,14 @@ pub struct AgentSession {
     pub ports: Vec<u16>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChildSummary {
     pub category: Category,
     pub label: String,
     pub count: usize,
 }
 
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DockerState {
     /// "absent", "ok", "unresponsive"
     pub status: String,
@@ -119,7 +119,7 @@ pub struct DockerState {
     pub vm_mem: u64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocalService {
     pub pid: i32,
     pub label: String,
@@ -130,19 +130,19 @@ pub struct LocalService {
     pub started_by: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Finding {
     /// Stable id, e.g. "disk-low", "leftover-containers".
     pub id: String,
     /// "high" | "medium" | "low"
-    pub level: &'static str,
+    pub level: String,
     pub value: String,
     pub text: String,
     /// What fixing it would do, as a structured action the app can preview.
     pub action: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Own {
     pub cores: f64,
     pub mem: u64,
@@ -424,7 +424,7 @@ fn categories(procs: &[Proc]) -> Vec<CategoryRow> {
     for p in procs {
         let r = map.entry(p.category).or_insert(CategoryRow {
             category: p.category,
-            title: p.category.title(),
+            title: p.category.title().to_string(),
             cores: 0.0,
             mem: 0,
             count: 0,
@@ -455,7 +455,7 @@ fn findings(s: &Snapshot, procs: &[Proc]) -> Vec<Finding> {
         if free_ratio < 0.10 {
             f.push(Finding {
                 id: "disk-low".into(),
-                level: if free_ratio < 0.05 { "high" } else { "medium" },
+                level: (if free_ratio < 0.05 { "high" } else { "medium" }).into(),
                 value: format!("{:.0} GB", gb(s.disk.free)),
                 text: "left on disk".into(),
                 action: Some("open:disk".into()),
@@ -465,7 +465,7 @@ fn findings(s: &Snapshot, procs: &[Proc]) -> Vec<Finding> {
     if s.memory.total > 0 && s.memory.swap_used as f64 > s.memory.total as f64 * 0.25 {
         f.push(Finding {
             id: "swap-high".into(),
-            level: if s.memory.pressure >= 1 { "high" } else { "medium" },
+            level: (if s.memory.pressure >= 1 { "high" } else { "medium" }).into(),
             value: format!("{:.0} GB", gib(s.memory.swap_used)),
             text: "of memory pushed to swap".into(),
             action: Some("open:processes?sort=mem".into()),
@@ -474,7 +474,7 @@ fn findings(s: &Snapshot, procs: &[Proc]) -> Vec<Finding> {
     if s.docker.status == "unresponsive" {
         f.push(Finding {
             id: "docker-unresponsive".into(),
-            level: "high",
+            level: "high".into(),
             value: format!("{:.1} cores", s.docker.vm_cores),
             text: "used by Docker, but its engine is not responding".into(),
             action: Some("open:services".into()),
@@ -485,7 +485,7 @@ fn findings(s: &Snapshot, procs: &[Proc]) -> Vec<Finding> {
     if leftovers > 0 {
         f.push(Finding {
             id: "leftover-containers".into(),
-            level: if leftovers >= 10 { "high" } else { "medium" },
+            level: (if leftovers >= 10 { "high" } else { "medium" }).into(),
             value: leftovers.to_string(),
             text: "containers look left over from tests or scripts".into(),
             action: Some("clean:leftover-containers".into()),
@@ -495,7 +495,7 @@ fn findings(s: &Snapshot, procs: &[Proc]) -> Vec<Finding> {
     if unhealthy > 0 {
         f.push(Finding {
             id: "unhealthy-containers".into(),
-            level: "medium",
+            level: "medium".into(),
             value: unhealthy.to_string(),
             text: "containers report unhealthy".into(),
             action: Some("open:services?filter=unhealthy".into()),
@@ -506,7 +506,7 @@ fn findings(s: &Snapshot, procs: &[Proc]) -> Vec<Finding> {
         let mem: u64 = orphans.iter().map(|p| p.info.mem).sum();
         f.push(Finding {
             id: "orphans".into(),
-            level: "low",
+            level: "low".into(),
             value: orphans.len().to_string(),
             text: format!("processes kept running after what started them quit ({:.1} GB)", gib(mem)),
             action: Some("clean:orphans".into()),
@@ -526,14 +526,14 @@ fn findings(s: &Snapshot, procs: &[Proc]) -> Vec<Finding> {
         if sessions.len() >= 3 {
             f.push(Finding {
                 id: format!("duplicate-helper:{label}"),
-                level: "low",
+                level: "low".into(),
                 value: sessions.len().to_string(),
                 text: format!("copies of {label}, one per agent session"),
                 action: Some("open:agents".into()),
             });
         }
     }
-    f.sort_by_key(|x| match x.level {
+    f.sort_by_key(|x| match x.level.as_str() {
         "high" => 0,
         "medium" => 1,
         _ => 2,

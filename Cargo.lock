@@ -53,7 +53,9 @@ name = "prism"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "libc",
  "prism-core",
+ "serde",
  "serde_json",
 ]
 

@@ -8,3 +8,5 @@ license.workspace = true
 prism-core = { path = "../prism-core" }
 serde_json.workspace = true
 anyhow.workspace = true
+serde.workspace = true
+libc.workspace = true

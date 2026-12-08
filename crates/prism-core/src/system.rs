@@ -1,9 +1,9 @@
 //! Whole-machine numbers: cores, memory, swap, disk and network totals.
 //! All read from the kernel directly (sysctl, host_statistics64, statfs, getifaddrs).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Machine {
     pub model: String,
     pub chip: String,
@@ -14,7 +14,7 @@ pub struct Machine {
     pub mem_total: u64,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Memory {
     pub total: u64,
     /// What Activity Monitor calls "Memory Used": app + wired + compressed.
@@ -29,7 +29,7 @@ pub struct Memory {
     pub pressure: u8,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Disk {
     pub mount: String,
     pub total: u64,
@@ -37,7 +37,7 @@ pub struct Disk {
     pub free: u64,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 pub struct NetCounters {
     pub rx: u64,
     pub tx: u64,

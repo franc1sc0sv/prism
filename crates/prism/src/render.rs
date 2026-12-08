@@ -39,7 +39,7 @@ pub fn top(s: &Snapshot) {
 
 pub fn findings(s: &Snapshot) {
     for f in &s.findings {
-        let mark = match f.level { "high" => "!!", "medium" => "! ", _ => "· " };
+        let mark = match f.level.as_str() { "high" => "!!", "medium" => "! ", _ => "· " };
         println!("  {mark} {} {}", f.value, f.text);
     }
 }
