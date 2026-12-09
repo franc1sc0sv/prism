@@ -9,3 +9,6 @@ app/public/sample-snapshot.json
 app/src-tauri/binaries/*
 !app/src-tauri/binaries/.gitkeep
 app/public/sample-sessions.json
+
+# Local RAM audit notes: they name processes and client projects
+audit/
