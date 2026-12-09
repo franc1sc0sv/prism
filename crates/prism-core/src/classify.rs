@@ -395,6 +395,23 @@ mod tests {
     fn builtin_rules_parse() {
         assert!(!RulePack::builtin().rule.is_empty());
     }
+
+    #[test]
+    fn docker_vms_are_virtual_machines_owned_by_docker() {
+        let rules = RulePack::builtin();
+        for path in [
+            "/System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine",
+            "/Applications/Docker.app/Contents/Helpers/Docker Sailor.app/Contents/MacOS/com.docker.sailor",
+        ] {
+            let path = path.to_lowercase();
+            let rule = rules.rule.iter().find(|r| r.exe.iter().any(|g| glob(g, &path)));
+            assert_eq!(rule.map(|r| r.category), Some(Category::Vm), "{path}");
+        }
+        assert_eq!(
+            bundle_name("/Applications/Docker.app/Contents/Helpers/Docker Sailor.app/Contents/MacOS/com.docker.sailor").as_deref(),
+            Some("Docker")
+        );
+    }
 }
 
 /// Project = the working directory's folder name, when it is inside the home folder.

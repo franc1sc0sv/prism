@@ -35,7 +35,7 @@ args = ["*/bin/aider*"]
 [[rule]]
 category = "vm"
 label = "Virtual machine"
-exe = ["*Virtualization.VirtualMachine*", "*/qemu-system-*", "*/vfkit", "*/krunkit", "*/limactl"]
+exe = ["*Virtualization.VirtualMachine*", "*/com.docker.sailor", "*/qemu-system-*", "*/vfkit", "*/krunkit", "*/limactl"]
 
 # ---- Databases and services (by server binary) --------------------------------
 [[rule]]
