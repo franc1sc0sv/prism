@@ -15,6 +15,12 @@ export function disk(bytes: number): string {
   return `${g.toFixed(1)} GB`;
 }
 
+/** CPU for a table cell: work that uses next to nothing reads "idle", not 0.00. */
+export function load(c: number): string {
+  if (c < 0.005) return "idle";
+  return cores(c);
+}
+
 export function cores(c: number): string {
   if (c >= 10) return c.toFixed(1);
   if (c >= 0.995) return c.toFixed(1);

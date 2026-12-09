@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Screen } from "../App";
-import { Bar, Icon, Kind, Status, tint, useTick } from "../components/ui";
+import { Bar, Icon, Kind, Load, SortHead, Status, sortBy, tint, useSort, useTick } from "../components/ui";
 import { CATEGORY_TITLES, ago, cores, mem } from "../format";
 import type { Snapshot } from "../types";
 
@@ -8,7 +8,14 @@ const COLS = "minmax(0, 1fr) 120px 64px 64px 92px";
 
 export function Agents({ snap, go }: { snap: Snapshot; go: (s: Screen, q?: string) => void }) {
   useTick(30000);
-  const sessions = [...snap.agents].sort((a, b) => b.mem - a.mem);
+  const [sort, by] = useSort<"name" | "host" | "open" | "cores" | "mem">("mem");
+  const sessions = sortBy(snap.agents, sort, {
+    name: (s) => (s.project ?? s.cwd?.split("/").pop() ?? "").toLowerCase(),
+    host: (s) => s.host.toLowerCase(),
+    open: (s) => -s.started,
+    cores: (s) => s.cores,
+    mem: (s) => s.mem,
+  });
   // The biggest session starts open: its helpers are usually the story.
   const [open, setOpen] = useState<number | null>(sessions[0]?.pid ?? null);
 
@@ -79,11 +86,11 @@ export function Agents({ snap, go }: { snap: Snapshot; go: (s: Screen, q?: strin
         <div className="pane">
           <div className="tbl" style={{ ["--cols" as string]: COLS }}>
             <div className="th">
-              <span>Session · project</span>
-              <span>Running in</span>
-              <span className="num">Open</span>
-              <span className="num">CPU</span>
-              <span className="num">Memory</span>
+              <SortHead k="name" s={sort} by={by}>Session · project</SortHead>
+              <SortHead k="host" s={sort} by={by}>Running in</SortHead>
+              <SortHead k="open" s={sort} by={by} num>Open</SortHead>
+              <SortHead k="cores" s={sort} by={by} num>CPU</SortHead>
+              <SortHead k="mem" s={sort} by={by} num>Memory</SortHead>
             </div>
             <div className="scroll">
               {sessions.map((s) => {
@@ -108,7 +115,7 @@ export function Agents({ snap, go }: { snap: Snapshot; go: (s: Screen, q?: strin
                       </div>
                       <span className="meta ellipsis">{s.host}</span>
                       <span className="num meta">{ago(s.started)}</span>
-                      <span className="num">{cores(s.cores)}</span>
+                      <Load c={s.cores} />
                       <div className="val">
                         <span className="num">{mem(s.mem)}</span>
                         <Bar frac={s.mem / maxMem} />

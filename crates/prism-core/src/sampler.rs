@@ -25,6 +25,9 @@ pub struct ProcInfo {
     pub cpu_ns: u64,
     /// Memory as Activity Monitor reports it (phys_footprint), in bytes.
     pub mem: u64,
+    /// The part of it in RAM right now; the rest is compressed or swapped out.
+    #[serde(skip)]
+    pub resident: u64,
     /// Cores in use since the previous sample (1.0 = one full core).
     pub cores: f64,
     /// False when macOS hides this process's usage from a normal user.
@@ -80,17 +83,18 @@ impl Sampler {
         let mut rows = Vec::with_capacity(1024);
         for pid in list_pids() {
             let Some(bsd) = bsd_info(pid) else { continue };
-            let (own, child, mem, readable) = match rusage(pid) {
+            let (own, child, mem, resident, readable) = match rusage(pid) {
                 Some(r) => (
                     ns(r.ri_user_time + r.ri_system_time),
                     ns(r.ri_child_user_time + r.ri_child_system_time),
                     r.ri_phys_footprint,
+                    r.ri_resident_size,
                     true,
                 ),
-                None => (0, 0, 0, false),
+                None => (0, 0, 0, 0, false),
             };
             next_prev.insert((pid, bsd.start), Prev { own, child, ppid: bsd.ppid });
-            rows.push((pid, bsd, own, child, mem, readable));
+            rows.push((pid, bsd, own, child, mem, resident, readable));
         }
         // Processes gone since the last sample: what was counted for them moves to their parent.
         for (key, p) in &self.prev {
@@ -99,7 +103,7 @@ impl Sampler {
             }
         }
 
-        for (pid, bsd, own, child, mem, readable) in rows {
+        for (pid, bsd, own, child, mem, resident, readable) in rows {
             let key = (pid, bsd.start);
             let cpu = match (elapsed_ns, self.prev.get(&key)) {
                 (Some(_), Some(before)) => {
@@ -128,6 +132,7 @@ impl Sampler {
                 start: bsd.start,
                 cpu_ns,
                 mem,
+                resident,
                 cores,
                 readable,
             });

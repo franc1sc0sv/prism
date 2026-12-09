@@ -30,10 +30,7 @@
           "interactive": true,
           "state": "followsWindowActiveState"
         },
-        "trafficLightPosition": {
-          "x": 16,
-          "y": 20
-        }
+        "trafficLightPosition": { "x": 20, "y": 22 }
       }
     ],
     "security": {

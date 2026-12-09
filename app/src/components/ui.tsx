@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
+import { load } from "../format";
 import type { ActionPreview, Category } from "../types";
 
 const PATHS: Record<string, ReactNode> = {
@@ -225,6 +226,7 @@ export function useAction(onDone?: () => void) {
 
   const close = () => !busy && (setSheet(null), setError(null));
   const items = sheet?.preview.preview ?? [];
+  const engine = items.some((p) => p.kind === "engine") || !!sheet?.preview.results?.some((r) => r.id === "docker-desktop");
   const element =
     sheet || error ? (
       <div className="scrim" onClick={close}>
@@ -239,7 +241,9 @@ export function useAction(onDone?: () => void) {
             <>
               <h3>{sheet.title}</h3>
               <div className="meta">
-                Done: {sheet.preview.results.filter((r) => r.ok).length} of {sheet.preview.results.length} succeeded.
+                {engine
+                  ? "Docker is restarting. Its memory goes back to macOS; containers set to restart come back in about a minute."
+                  : `Done: ${sheet.preview.results.filter((r) => r.ok).length} of ${sheet.preview.results.length} succeeded.`}
               </div>
               <div className="items">
                 {sheet.preview.results.map((r) => (
@@ -259,7 +263,9 @@ export function useAction(onDone?: () => void) {
               ) : (
                 <>
                   <div className="meta">
-                    {items.length} item{items.length === 1 ? "" : "s"}. Processes get a polite stop first; files go to the Trash.
+                    {engine
+                      ? "What happens:"
+                      : `${items.length} item${items.length === 1 ? "" : "s"}. Processes get a polite stop first; files go to the Trash.`}
                   </div>
                   <div className="items">{items.map((p) => <div key={p.id}>{p.label}</div>)}</div>
                 </>
@@ -475,4 +481,61 @@ export function useTick(ms: number) {
     const t = window.setInterval(() => set((n) => n + 1), ms);
     return () => window.clearInterval(t);
   }, [ms]);
+}
+
+/* ---- sortable tables ------------------------------------------------------ */
+
+export type Sort<K extends string> = { key: K; desc: boolean };
+
+/** Which column a table is sorted by. Clicking the same column again flips the order. */
+export function useSort<K extends string>(key: K, desc = true) {
+  const [s, setS] = useState<Sort<K>>({ key, desc });
+  const by = (k: K, firstDesc: boolean) => setS((p) => (p.key === k ? { key: k, desc: !p.desc } : { key: k, desc: firstDesc }));
+  return [s, by] as const;
+}
+
+/** Sorts a copy of `list` by the column in `s`; ties keep their order. */
+export function sortBy<T, K extends string>(list: T[], s: Sort<K>, get: Partial<Record<K, (x: T) => number | string>>): T[] {
+  const f = get[s.key];
+  if (!f) return list;
+  const d = s.desc ? -1 : 1;
+  return [...list].sort((a, b) => {
+    const x = f(a);
+    const y = f(b);
+    return d * (typeof x === "string" || typeof y === "string" ? String(x).localeCompare(String(y)) : x - y);
+  });
+}
+
+/** A column header that sorts the table. Numbers sort biggest first; words A to Z. */
+export function SortHead<K extends string>({
+  k,
+  s,
+  by,
+  num,
+  children,
+}: {
+  k: K;
+  s: Sort<K>;
+  by: (k: K, firstDesc: boolean) => void;
+  num?: boolean;
+  children: ReactNode;
+}) {
+  const on = s.key === k;
+  return (
+    <button
+      type="button"
+      className={`sh${num ? " num" : ""}${on ? " on" : ""}`}
+      onClick={() => by(k, !!num)}
+      aria-sort={on ? (s.desc ? "descending" : "ascending") : "none"}
+    >
+      <span className="ellipsis">{children}</span>
+      <i aria-hidden>{on ? (s.desc ? "↓" : "↑") : "↓"}</i>
+    </button>
+  );
+}
+
+/** A CPU number for a table; work using next to nothing reads "idle". */
+export function Load({ c, strong }: { c: number; strong?: boolean }) {
+  const idle = c < 0.005;
+  return <span className={`num${idle ? " idle" : strong ? " strong" : ""}`}>{load(c)}</span>;
 }

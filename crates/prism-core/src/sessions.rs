@@ -717,6 +717,7 @@ mod tests {
                 start: 1000 + pid as u64,
                 cpu_ns: 0,
                 mem,
+                resident: mem,
                 cores,
                 readable: true,
             },

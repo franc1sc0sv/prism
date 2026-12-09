@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Screen } from "../App";
-import { Bar, Kind, Search, Seg, Status, useAction } from "../components/ui";
-import { CATEGORY_TITLES, ago, cores, mem } from "../format";
+import { Bar, Kind, Load, Search, Seg, SortHead, Status, sortBy, useAction, useSort } from "../components/ui";
+import { CATEGORY_TITLES, ago, mem } from "../format";
 import type { PortRow, Snapshot } from "../types";
 
 type Reach = "all" | "network" | "local";
@@ -44,17 +44,27 @@ export function ranges(ports: number[]): string {
 export function Ports({ snap, go, onChanged }: { snap: Snapshot; go: (s: Screen, q?: string) => void; onChanged: () => void }) {
   const [reach, setReach] = useState<Reach>("all");
   const [query, setQuery] = useState("");
+  const [sort, by] = useSort<"port" | "source" | "by" | "reach" | "up" | "cores" | "mem">("mem");
   const action = useAction(onChanged);
   const rows = snap.ports ?? [];
 
   const q = query.trim().toLowerCase();
-  const shown = bySource(rows).filter(
+  const matching = bySource(rows).filter(
     (r) =>
       (reach === "all" || (reach === "network") === r.public) &&
       (!q ||
         r.ports.some((p) => String(p).includes(q)) ||
         [r.process, r.label, r.project, r.agent, r.container, r.image].some((x) => x?.toLowerCase().includes(q))),
   );
+  const shown = sortBy(matching, sort, {
+    port: (r) => r.ports[0] ?? 0,
+    source: (r) => (r.container ?? r.label).toLowerCase(),
+    by: (r) => (r.agent ?? r.project ?? "~").toLowerCase(),
+    reach: (r) => Number(r.public),
+    up: (r) => (r.started ? -r.started : -Infinity),
+    cores: (r) => r.cores,
+    mem: (r) => r.mem,
+  });
   const maxMem = Math.max(...shown.map((r) => r.mem), 1);
   const open = rows.filter((r) => r.public);
   const owners = new Set(rows.map((r) => r.pid));
@@ -112,13 +122,13 @@ export function Ports({ snap, go, onChanged }: { snap: Snapshot; go: (s: Screen,
         ) : (
           <div className="tbl" style={{ ["--cols" as string]: COLS }}>
             <div className="th">
-              <span>Ports</span>
-              <span>Source</span>
-              <span>Started by</span>
-              <span>Reach</span>
-              <span className="num">Up</span>
-              <span className="num">CPU</span>
-              <span className="num">Memory</span>
+              <SortHead k="port" s={sort} by={by}>Ports</SortHead>
+              <SortHead k="source" s={sort} by={by}>Source</SortHead>
+              <SortHead k="by" s={sort} by={by}>Started by</SortHead>
+              <SortHead k="reach" s={sort} by={by}>Reach</SortHead>
+              <SortHead k="up" s={sort} by={by} num>Up</SortHead>
+              <SortHead k="cores" s={sort} by={by} num>CPU</SortHead>
+              <SortHead k="mem" s={sort} by={by} num>Memory</SortHead>
               <span />
             </div>
             <div className="scroll">
@@ -148,7 +158,7 @@ export function Ports({ snap, go, onChanged }: { snap: Snapshot; go: (s: Screen,
                       <span className="meta">{r.public ? "Network" : "This Mac"}</span>
                     </div>
                     <span className="num meta">{r.started ? ago(r.started) : "—"}</span>
-                    <span className="num">{cores(r.cores)}</span>
+                    <Load c={r.cores} />
                     <div className="val">
                       <span className="num">{mem(r.mem)}</span>
                       <Bar frac={r.mem / maxMem} />

@@ -146,7 +146,17 @@ pub struct DockerState {
     pub containers: Vec<Container>,
     pub checked: u64,
     pub vm_cores: f64,
+    /// What the VM has claimed from the Mac (Activity Monitor's number).
     pub vm_mem: u64,
+    /// The part of `vm_mem` in RAM right now; the rest is compressed or swapped out.
+    #[serde(default)]
+    pub vm_resident: u64,
+    /// The most memory the VM may take (its setting in the engine), 0 when unknown.
+    #[serde(default)]
+    pub vm_limit: u64,
+    /// Memory the running containers use inside the VM.
+    #[serde(default)]
+    pub containers_mem: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -221,13 +231,29 @@ impl Collector {
         let state = self.docker.clone();
         std::thread::Builder::new()
             .name("docker".into())
-            .spawn(move || loop {
+            .spawn(move || {
+                // Counters from the previous poll, to turn CPU time into cores.
+                let mut before: HashMap<String, crate::docker::Usage> = HashMap::new();
+                loop {
                 let next = match Docker::detect() {
                     None => DockerState { status: "absent".into(), checked: now(), ..Default::default() },
                     Some(d) => {
                         let socket = Some(d.socket().display().to_string());
                         match d.containers() {
-                            Ok(containers) => DockerState { status: "ok".into(), socket, containers, checked: now(), ..Default::default() },
+                            Ok(mut containers) => {
+                                let mut seen = HashMap::new();
+                                let mut total = 0;
+                                for c in containers.iter_mut().filter(|c| c.state == "running") {
+                                    let Ok(u) = d.usage(&c.id) else { continue };
+                                    c.mem = Some(u.mem);
+                                    c.cores = Some(before.get(&c.id).map_or(0.0, |b| u.cores_since(b)));
+                                    total += u.mem;
+                                    seen.insert(c.id.clone(), u);
+                                }
+                                before = seen;
+                                let vm_limit = d.vm_limit().unwrap_or(0);
+                                DockerState { status: "ok".into(), socket, containers, checked: now(), vm_limit, containers_mem: total, ..Default::default() }
+                            }
                             Err(_) => {
                                 // Keep the last known list, but say the engine is not answering.
                                 let prev = state.lock().unwrap().containers.clone();
@@ -238,6 +264,7 @@ impl Collector {
                 };
                 *state.lock().unwrap() = next;
                 std::thread::sleep(every);
+                }
             })
             .ok();
     }
@@ -319,6 +346,7 @@ impl Collector {
         if let Some(vm) = groups.iter().find(|g| g.category == Category::Vm && is_container_runtime(&g.label)) {
             docker.vm_cores = vm.cores;
             docker.vm_mem = vm.mem;
+            docker.vm_resident = procs.iter().filter(|p| p.category == Category::Vm && p.label == vm.label).map(|p| p.info.resident).sum();
         }
 
         let own = procs.iter().find(|p| p.info.pid == self.me).map(|p| Own {

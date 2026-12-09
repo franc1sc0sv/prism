@@ -1,7 +1,7 @@
 // View-model helpers shared by screens.
 
 import { CATEGORY_TITLES } from "./format";
-import type { Category, Container, Group, ProcRow } from "./types";
+import type { Category, Container, Group, ProcRow, Snapshot } from "./types";
 
 /** One thing on the Mac, even when it shows up as several groups (Docker the app and Docker the VM). */
 export interface Thing {
@@ -64,4 +64,13 @@ export function isLeftover(c: Pick<Container, "name" | "labels" | "compose_proje
   if (Object.keys(c.labels).some((k) => k.startsWith("org.testcontainers"))) return true;
   const parts = c.name.split("_");
   return !c.compose_project && parts.length === 2 && parts.every((p) => /^[a-z]+$/.test(p));
+}
+
+/**
+ * For the container engine's VM: how much of what it claimed is in RAM right now.
+ * Its claim (Activity Monitor's number) includes memory macOS has compressed or swapped.
+ */
+export function vmInRam(t: Pick<Thing, "category" | "mem">, docker: Snapshot["docker"]): number | null {
+  if (t.category !== "vm" || !docker.vm_resident || !docker.vm_mem) return null;
+  return Math.abs(t.mem - docker.vm_mem) <= docker.vm_mem * 0.05 ? docker.vm_resident : null;
 }

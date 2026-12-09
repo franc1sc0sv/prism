@@ -91,7 +91,14 @@ export interface DockerState {
   containers: Container[];
   checked: number;
   vm_cores: number;
+  /** What the VM has claimed from the Mac (Activity Monitor's number). */
   vm_mem: number;
+  /** The part of vm_mem in RAM right now; the rest is compressed or swapped out. */
+  vm_resident?: number;
+  /** The most the VM may take (its setting in Docker), 0 when unknown. */
+  vm_limit?: number;
+  /** What the running containers use inside the VM. */
+  containers_mem?: number;
 }
 
 export interface LocalService {

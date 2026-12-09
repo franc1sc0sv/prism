@@ -40,10 +40,14 @@ test("every screen opens from the sidebar, with live data and no errors", async 
 test("the sidebar holds the window buttons and its tooltips sit beside their icons", async ({ page }) => {
   await open(page);
   const rail = await page.locator(".rail").boundingBox();
-  // The macOS window buttons are placed at x 16–70 (tauri.conf.json); the rail must hold them.
-  expect(rail!.width).toBeGreaterThanOrEqual(76);
+  // The macOS window buttons sit at x 20–72, y 22–34 (tauri.conf.json); the floating rail holds them.
+  expect(rail!.x).toBeLessThanOrEqual(12);
+  expect(rail!.x + rail!.width).toBeGreaterThanOrEqual(80);
+  expect(rail!.y).toBeLessThanOrEqual(16);
+  const first = await page.locator(".nav").first().boundingBox();
+  expect(first!.y).toBeGreaterThan(40); // the first icon starts below the buttons
   const title = await page.locator(".title").first().boundingBox();
-  expect(title!.x).toBeGreaterThan(76);
+  expect(title!.x).toBeGreaterThan(rail!.x + rail!.width);
 
   const nav = page.getByRole("button", { name: "Services", exact: true });
   await nav.hover();
@@ -61,6 +65,7 @@ test("the overview shows this Mac in cores and gigabytes", async ({ page }) => {
   const snap = await rpc<{ memory: { total: number } }>("snapshot");
   await expect(page.getByText(`of ${Math.round(snap.memory.total / 2 ** 30)} GB`)).toBeVisible();
   await expect(page.getByText("Where your memory goes")).toBeVisible();
+  await expect(page.getByText("Needs attention")).toHaveCount(0);
 });
 
 test("processes: find a program and stop every copy, with a preview first", async ({ page }) => {
@@ -237,6 +242,55 @@ test("services: shows what runs, or says plainly that nothing does", async ({ pa
   const snap = await rpc<{ services: unknown[] }>("snapshot");
   if (snap.services.length === 0) await expect(page.getByText("No services running")).toBeVisible();
   else await expect(page.locator(".tr").first()).toBeVisible();
+  // Only what is running: stopped containers use nothing and are not listed.
+  await expect(page.locator(".main").getByText(/stopped/i)).toHaveCount(0);
+});
+
+test("processes: sort by any column, and work using nothing reads idle", async ({ page }) => {
+  const hog = await run("e2e-hog", ["--threads", "2", "--secs", "45"]);
+  const calm = await run("e2e-spin", ["--secs", "45", "--mem", "300"]);
+  try {
+    await open(page, "processes", "e2e");
+    const groups = page.locator(".tr:not(.child)");
+    const hogRow = groups.filter({ hasText: "e2e-hog" }).first();
+    const calmRow = groups.filter({ hasText: "e2e-spin" }).first();
+    await expect(hogRow).toBeVisible();
+    await expect(calmRow).toContainText("idle", { timeout: 15_000 });
+    const order = async () =>
+      (await groups.allInnerTexts()).map((t) => (t.includes("e2e-hog") ? "hog" : t.includes("e2e-spin") ? "calm" : "")).filter(Boolean);
+
+    const cpu = page.getByRole("button", { name: "CPU", exact: true });
+    await cpu.click();
+    await expect(cpu).toHaveAttribute("aria-sort", "descending");
+    await expect.poll(order).toEqual(["hog", "calm"]);
+    await cpu.click(); // the same column again flips the order
+    await expect(cpu).toHaveAttribute("aria-sort", "ascending");
+    await expect.poll(order).toEqual(["calm", "hog"]);
+
+    const memory = page.getByRole("button", { name: "Memory", exact: true });
+    await memory.click();
+    await expect(memory).toHaveAttribute("aria-sort", "descending");
+    await expect(cpu).toHaveAttribute("aria-sort", "none");
+    await expect.poll(order).toEqual(["calm", "hog"]); // 300 MB against a few
+  } finally {
+    kill([...hog, ...calm]);
+  }
+  expect(await gone([...hog, ...calm], 10_000)).toBe(true);
+});
+
+test("every table sorts from its column headers", async ({ page }) => {
+  for (const screen of ["processes", "services", "ports", "agents", "sessions"]) {
+    await open(page, screen);
+    const heads = page.locator(".th .sh");
+    if ((await heads.count()) === 0) continue; // an empty screen has no table
+    for (const head of await heads.all()) {
+      const before = await head.getAttribute("aria-sort");
+      await head.click();
+      const after = await head.getAttribute("aria-sort");
+      expect(after, `${screen}: ${await head.innerText()}`).not.toBe("none");
+      if (before !== "none") expect(after).not.toBe(before);
+    }
+  }
 });
 
 test("losing the background service is shown, and the app recovers when it is back", async ({ page }) => {

@@ -1,15 +1,15 @@
 import { useMemo, useState } from "react";
-import { Bar, Icon, Kind, Search, Seg, Status, useAction } from "../components/ui";
-import { CATEGORY_TITLES, cores, mem } from "../format";
-import { mergeByLabel, type Thing } from "../model";
+import { Bar, Icon, Kind, Load, Search, SortHead, Status, sortBy, useAction, useSort } from "../components/ui";
+import { CATEGORY_TITLES, cores, load, mem } from "../format";
+import { mergeByLabel, vmInRam, type Thing } from "../model";
 import type { Category, Snapshot } from "../types";
 
-type Sort = "cores" | "mem";
+type Col = "name" | "kind" | "cores" | "mem";
 const COLS = "minmax(0, 1fr) 110px 92px 92px 84px";
 
 export function Processes({ snap, initialQuery, onChanged }: { snap: Snapshot; initialQuery: string; onChanged: () => void }) {
   const [filter, setFilter] = useState<Category | "all">("all");
-  const [sort, setSort] = useState<Sort>("mem");
+  const [sort, by] = useSort<Col>("mem");
   const [query, setQuery] = useState(initialQuery);
   const [open, setOpen] = useState<string | null>(initialQuery || null);
   const action = useAction(onChanged);
@@ -36,7 +36,12 @@ export function Processes({ snap, initialQuery, onChanged }: { snap: Snapshot; i
   } else if (filter === "all") {
     things = collapseSmall(things);
   }
-  things.sort((a, b) => (sort === "cores" ? b.cores - a.cores : b.mem - a.mem));
+  things = sortBy(things, sort, {
+    name: (t) => t.label.toLowerCase(),
+    kind: (t) => CATEGORY_TITLES[t.category] ?? t.category,
+    cores: (t) => t.cores,
+    mem: (t) => t.mem,
+  });
   const maxC = Math.max(...things.map((t) => t.cores), 0.01);
   const maxM = Math.max(...things.map((t) => t.mem), 1);
 
@@ -46,7 +51,6 @@ export function Processes({ snap, initialQuery, onChanged }: { snap: Snapshot; i
         <div className="title">Processes</div>
         <span className="sp" />
         <Search value={query} onChange={setQuery} placeholder="Search apps, projects, processes" />
-        <Seg value={sort} onChange={setSort} options={[{ id: "mem", label: "Memory" }, { id: "cores", label: "CPU" }]} />
       </div>
 
       <div className="chips">
@@ -64,10 +68,10 @@ export function Processes({ snap, initialQuery, onChanged }: { snap: Snapshot; i
       <div className="pane fill">
         <div className="tbl" style={{ ["--cols" as string]: COLS }}>
           <div className="th">
-            <span>{things.length} groups · grouped automatically</span>
-            <span>Kind</span>
-            <span className="num">CPU</span>
-            <span className="num">Memory</span>
+            <SortHead k="name" s={sort} by={by}>{things.length} groups · grouped automatically</SortHead>
+            <SortHead k="kind" s={sort} by={by}>Kind</SortHead>
+            <SortHead k="cores" s={sort} by={by} num>CPU</SortHead>
+            <SortHead k="mem" s={sort} by={by} num>Memory</SortHead>
             <span />
           </div>
           <div className="scroll">
@@ -83,6 +87,8 @@ export function Processes({ snap, initialQuery, onChanged }: { snap: Snapshot; i
                   maxC={maxC}
                   maxM={maxM}
                   agentName={agentName}
+                  sortCores={sort.key === "cores"}
+                  ram={vmInRam(t, snap.docker)}
                   onKill={(pid, name) => action.ask(`Stop ${name}`, { action: "kill", pid })}
                   onKillAll={() => action.ask(`Stop all of ${t.label}`, { action: "kill-group", label: t.label })}
                 />
@@ -112,6 +118,8 @@ function Rows({
   maxC,
   maxM,
   agentName,
+  sortCores,
+  ram,
   onKill,
   onKillAll,
 }: {
@@ -123,10 +131,12 @@ function Rows({
   agentName: Map<number, string>;
   onKill: (pid: number, name: string) => void;
   onKillAll: () => void;
+  sortCores: boolean;
+  ram: number | null;
 }) {
   const canAct = t.category !== "system" && !t.key.startsWith("other:");
-  const procs = [...t.procs].sort((a, b) => b.mem - a.mem);
-  const meta = [t.count > 1 ? plural(t.count, "process", "processes") : null, t.projects.slice(0, 2).join(", ") || null, t.ports.length ? plural(new Set(t.ports).size, "port") : null]
+  const procs = [...t.procs].sort((a, b) => (sortCores ? b.cores - a.cores : b.mem - a.mem));
+  const meta = [t.count > 1 ? plural(t.count, "process", "processes") : null, t.projects.slice(0, 2).join(", ") || null, t.ports.length ? plural(new Set(t.ports).size, "port") : null, ram !== null ? `${mem(ram)} of it in RAM, the rest compressed or swapped` : null]
     .filter(Boolean)
     .join(" · ");
   return (
@@ -140,7 +150,7 @@ function Rows({
           <span className="meta ellipsis">{meta}</span>
         </div>
         <span className="meta ellipsis">{CATEGORY_TITLES[t.category]}</span>
-        <Value text={cores(t.cores)} frac={t.cores / maxC} />
+        <Value text={load(t.cores)} frac={t.cores / maxC} />
         <Value text={mem(t.mem)} frac={t.mem / maxM} />
         <div className="act" onClick={(e) => e.stopPropagation()}>
           {canAct ? (
@@ -165,7 +175,7 @@ function Rows({
                 {p.orphan ? <span className="tag alert">no parent</span> : null}
               </div>
               <span />
-              <span className="num">{cores(p.cores)}</span>
+              <Load c={p.cores} />
               <span className="num">{mem(p.mem)}</span>
               <div className="act">
                 {canAct ? <button className="btn glass sm" onClick={() => onKill(p.pid, p.name)}>Stop</button> : null}

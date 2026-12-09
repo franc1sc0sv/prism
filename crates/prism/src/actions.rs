@@ -39,6 +39,9 @@ pub fn handle(params: &Value, snap: &Snapshot) -> anyhow::Result<Value> {
                 None => Err(anyhow::anyhow!("Docker is not reachable")),
             },
             "path" => trash(&it.id),
+            "engine" => restart_docker_desktop(),
+            // Listed in the preview so it is clear what happens to them; nothing to do one by one.
+            "note" => Ok(()),
             _ => Err(anyhow::anyhow!("unknown item kind")),
         };
         results.push(json!({ "id": it.id, "label": it.label, "ok": r.is_ok(), "error": r.err().map(|e| e.to_string()) }));
@@ -86,6 +89,23 @@ fn plan(action: &str, p: &Value, snap: &Snapshot) -> anyhow::Result<Vec<Item>> {
             anyhow::ensure!(!home.is_empty() && path.starts_with(&format!("{home}/")), "only files inside your home folder");
             anyhow::ensure!(std::path::Path::new(&path).exists(), "path does not exist");
             vec![Item { kind: "path", id: path.clone(), label: path }]
+        }
+        "docker-release" => {
+            let d = Docker::detect().ok_or_else(|| anyhow::anyhow!("Docker is not reachable"))?;
+            anyhow::ensure!(is_docker_desktop(d.socket()), "only Docker Desktop can be restarted from Prism");
+            let gb = |b: u64| b as f64 / (1u64 << 30) as f64;
+            let free = snap.docker.vm_mem.saturating_sub(snap.docker.containers_mem);
+            let mut out = vec![Item {
+                kind: "engine",
+                id: "docker-desktop".into(),
+                label: format!("Restart Docker's VM: gives back about {:.1} GB it is holding (takes about a minute)", gb(free)),
+            }];
+            for c in snap.docker.containers.iter().filter(|c| c.state == "running") {
+                let policy = d.restart_policy(&c.id).unwrap_or_else(|_| "no".into());
+                let after = if policy == "no" { "stops and stays stopped (no restart policy)" } else { "stops, then starts again by itself" };
+                out.push(Item { kind: "note", id: c.id.clone(), label: format!("{}: {after}", c.name) });
+            }
+            out
         }
         other => anyhow::bail!("unknown action '{other}'"),
     })
@@ -142,6 +162,29 @@ fn kill_tree(pid: i32) -> anyhow::Result<()> {
     for p in all.iter().filter(|p| alive(p)) {
         unsafe { libc::kill(*p, libc::SIGKILL) };
     }
+    Ok(())
+}
+
+fn is_docker_desktop(socket: &std::path::Path) -> bool {
+    socket.ends_with(".docker/run/docker.sock") && std::path::Path::new("/Applications/Docker.app").exists()
+}
+
+/// Asks Docker Desktop to restart, which hands its VM's memory back to macOS.
+/// Runs in the background: the restart takes longer than a request should wait.
+fn restart_docker_desktop() -> anyhow::Result<()> {
+    let docker = ["/usr/local/bin/docker", "/opt/homebrew/bin/docker", "/Applications/Docker.app/Contents/Resources/bin/docker"]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).exists())
+        .ok_or_else(|| anyhow::anyhow!("the docker command was not found"))?;
+    let child = std::process::Command::new(docker)
+        .args(["desktop", "restart"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    // Reap it when it finishes, so no zombie is left behind.
+    let mut child = child;
+    std::thread::spawn(move || child.wait());
     Ok(())
 }
 

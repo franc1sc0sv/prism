@@ -69,13 +69,16 @@ input { font: inherit; color: inherit; }
 /* ---- shell ---------------------------------------------------------------- */
 
 /* The rail holds the window buttons (traffic lights at x 16–70), so it is 76 px wide. */
-.shell { display: grid; grid-template-columns: 76px 1fr; height: 100%; }
+.shell { display: grid; grid-template-columns: 84px 1fr; height: 100%; }
 .drag { position: fixed; top: 0; left: 0; right: 0; height: 44px; z-index: 5; }
 
+/* A floating glass sidebar, inset from the window edge, with the window buttons inside its top. */
 .rail {
-  display: flex; flex-direction: column; align-items: center; gap: 4px;
-  padding: 48px 0 12px; background: rgba(255, 255, 255, 0.035);
-  box-shadow: inset -0.5px 0 0 rgba(255, 255, 255, 0.12);
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  margin: 8px 0 8px 8px; padding: 46px 0 12px; border-radius: 16px;
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 8px 24px -12px rgba(0, 0, 0, 0.35);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4);
 }
 .rail .spacer { flex: 1; }
 .nav {
@@ -84,7 +87,7 @@ input { font: inherit; color: inherit; }
   transition: background 0.15s, color 0.15s;
 }
 .nav:hover { color: var(--ink); background: rgba(255, 255, 255, 0.08); }
-.nav.on { color: #fff; background: var(--raised); box-shadow: var(--raised-ring); }
+.nav.on { color: #fff; background: rgba(255, 255, 255, 0.14); }
 .nav svg { width: 17px; height: 17px; }
 .nav .badge { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--alert); }
 .nav .tip {
@@ -339,3 +342,20 @@ svg.i { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: rou
 .cmp-bars { display: flex; flex-direction: column; gap: 3px; }
 .cmp-bars .bar { height: 3px; }
 .cmp-bars .bar:last-child b { background: rgba(255, 255, 255, 0.35); }
+
+/* Sortable column headers. */
+.sh {
+  all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 4px; min-width: 0; cursor: pointer;
+  color: var(--ink-3); font: inherit; border-radius: 4px;
+}
+.sh.num { justify-content: flex-end; }
+.sh:hover, .sh.on { color: var(--ink); }
+.sh i { font-style: normal; font-size: 10px; opacity: 0; transition: opacity 0.12s; }
+.sh:hover i { opacity: 0.5; }
+.sh.on i { opacity: 0.9; }
+.sh:focus-visible { box-shadow: 0 0 0 2px var(--hair-2); }
+.idle { color: var(--ink-4); }
+.strip.docker > div { flex-shrink: 0; }
+.docker-why { flex: 1 1 0 !important; display: flex; align-items: center; gap: 12px; min-width: 0; }
+.docker-why .meta { margin-top: 0; flex: 1; min-width: 0; line-height: 1.35; }
+.docker-why .btn { flex-shrink: 0; }

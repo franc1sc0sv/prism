@@ -147,7 +147,7 @@ export function App() {
             </div>
           </div>
         ) : screen === "overview" ? (
-          <Overview snap={snap} series={series.current} go={go} onChanged={refresh} />
+          <Overview snap={snap} series={series.current} go={go} />
         ) : screen === "processes" ? (
           <Processes snap={snap} initialQuery={query} onChanged={refresh} />
         ) : screen === "services" ? (

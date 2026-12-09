@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import { Bar, Kind, Search, Seg, Status, useSize } from "../components/ui";
+import { Bar, Kind, Search, Seg, SortHead, Status, sortBy, useSize, useSort } from "../components/ui";
 import { cores, mem } from "../format";
 import { FLAG_SHORT, avgCores, busyShare, causeShare, coreTime, duration, matches, mostAtOnce, running, span, title, worst, type Filter } from "../sessions";
 import type { Session, SessionDetail, SessionSample, Snapshot } from "../types";
@@ -32,6 +32,8 @@ export function Sessions({ snap, initial }: { snap: Snapshot; initial?: string }
   const [loaded, setLoaded] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
+  // "auto": work first, then apps; any column header sorts by it instead.
+  const [sort, by] = useSort<"auto" | "name" | "time" | "cpu" | "mem" | "busy">("auto");
   const [picked, setPicked] = useState<string | null>(initial || null);
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const now = snap.ts;
@@ -59,7 +61,17 @@ export function Sessions({ snap, initial }: { snap: Snapshot; initial?: string }
     };
   }, []);
 
-  const shown = useMemo(() => order(list.filter((s) => matches(s, filter, query))), [list, filter, query]);
+  const shown = useMemo(
+    () =>
+      sortBy(order(list.filter((s) => matches(s, filter, query))), sort, {
+        name: (s) => title(s).toLowerCase(),
+        time: (s) => duration(s),
+        cpu: (s) => s.cpu_s,
+        mem: (s) => s.peak_mem,
+        busy: (s) => busyShare(s),
+      }),
+    [list, filter, query, sort],
+  );
   const current = picked && list.some((s) => s.id === picked) ? picked : (shown.find((s) => s.flags.length) ?? shown[0])?.id ?? null;
 
   // The open session's timeline; refreshed while it is still running.
@@ -157,11 +169,11 @@ export function Sessions({ snap, initial }: { snap: Snapshot; initial?: string }
           ) : (
             <div className="tbl" style={{ ["--cols" as string]: COLS }}>
               <div className="th">
-                <span>Session</span>
-                <span className="num">Time</span>
-                <span className="num">CPU</span>
-                <span className="num">Memory</span>
-                <span>Busy Mac</span>
+                <SortHead k="name" s={sort} by={by}>Session</SortHead>
+                <SortHead k="time" s={sort} by={by} num>Time</SortHead>
+                <SortHead k="cpu" s={sort} by={by} num>CPU</SortHead>
+                <SortHead k="mem" s={sort} by={by} num>Memory</SortHead>
+                <SortHead k="busy" s={sort} by={by} num>Busy Mac</SortHead>
               </div>
               <div className="scroll">
                 {shown.length === 0 ? (

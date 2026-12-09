@@ -1,8 +1,8 @@
 import type { Screen, Series } from "../App";
-import { Bar, Spark, Status, Treemap, tint, useAction, type TreeItem } from "../components/ui";
+import { Bar, Load, Spark, Status, Treemap, tint, type TreeItem } from "../components/ui";
 import { cores, disk, mem, rate } from "../format";
-import { describe, mergeByLabel } from "../model";
-import type { Finding, Snapshot } from "../types";
+import { describe, mergeByLabel, vmInRam } from "../model";
+import type { Snapshot } from "../types";
 
 const GIB = 2 ** 30;
 
@@ -10,14 +10,11 @@ export function Overview({
   snap,
   series,
   go,
-  onChanged,
 }: {
   snap: Snapshot;
   series: Series;
   go: (s: Screen, q?: string) => void;
-  onChanged: () => void;
 }) {
-  const action = useAction(onChanged);
   const { cpu, memory: m, disk: d, net } = snap;
   const things = mergeByLabel(snap.groups);
 
@@ -29,13 +26,13 @@ export function Overview({
     key: t.key,
     value: t.mem,
     label: t.label,
-    sub: `${mem(t.mem)} · ${cores(t.cores)} cores`,
+    sub: vmInRam(t, snap.docker) !== null ? `${mem(t.mem)} claimed · ${mem(vmInRam(t, snap.docker)!)} in RAM` : `${mem(t.mem)} · ${cores(t.cores)} cores`,
     detail: describe(t),
     category: t.category,
   }));
   if (rest > 0) tiles.push({ key: "rest", value: rest, label: "Everything else", sub: mem(rest), category: "background" });
 
-  const byCpu = [...things].sort((a, b) => b.cores - a.cores).slice(0, 12);
+  const byCpu = [...things].sort((a, b) => b.cores - a.cores).slice(0, 20);
   const cpuMax = Math.max(byCpu[0]?.cores ?? 0, 0.01);
 
   const pressure = m.pressure >= 2 ? "Critical pressure" : m.pressure === 1 ? "Under pressure" : "Pressure normal";
@@ -46,17 +43,6 @@ export function Overview({
     { label: "Compressed", v: m.compressed, c: "rgba(255,206,178,0.85)" },
     { label: "Cached files", v: m.cached, c: "rgba(190,196,214,0.38)" },
   ];
-
-  function onFinding(f: Finding) {
-    const a = f.action ?? "";
-    if (a.startsWith("clean:")) {
-      const what = a.slice(6);
-      action.ask(what === "orphans" ? "Stop orphaned processes" : "Remove leftover containers", { action: what });
-    } else if (a.startsWith("open:")) {
-      const target = a.slice(5).split("?")[0];
-      go(target === "disk" ? "overview" : (target as Screen));
-    }
-  }
 
   return (
     <div className="page">
@@ -167,48 +153,13 @@ export function Overview({
                     </div>
                   </div>
                   <Bar frac={t.cores / cpuMax} />
-                  <span className="num strong">{cores(t.cores)}</span>
+                  <Load c={t.cores} strong />
                 </div>
               ))}
             </div>
           </div>
-
-          <div className="pane fill">
-            <div className="pane-h">
-              <span className="pane-t">Needs attention</span>
-              <span className="sp" />
-              <span className="pane-s">{snap.findings.length || "All clear"}</span>
-            </div>
-            {snap.findings.length === 0 ? (
-              <div className="empty">Nothing stands out. Your Mac looks healthy.</div>
-            ) : (
-              <div className="scroll" style={{ paddingBottom: 6 }}>
-                {snap.findings.map((f) => {
-                  const [n, ...unit] = f.value.split(" ");
-                  const clean = f.action?.startsWith("clean:");
-                  return (
-                    <div key={f.id} className="find">
-                      <span className="n" style={f.level === "high" ? { color: "var(--alert)" } : undefined}>
-                        {n}
-                        {unit.length ? <small>{unit.join(" ")}</small> : null}
-                      </span>
-                      <span className="x">{f.text}</span>
-                      {f.action ? (
-                        <button className={`btn sm${clean ? "" : " glass"}`} onClick={() => onFinding(f)}>
-                          {clean ? "Clean up" : "Show"}
-                        </button>
-                      ) : (
-                        <span />
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
         </div>
       </div>
-      {action.element}
     </div>
   );
 }

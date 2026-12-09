@@ -30,6 +30,27 @@ pub struct Container {
     pub mem: Option<u64>,
 }
 
+/// A container's CPU counters and memory at one moment.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Usage {
+    /// CPU time used by the container, in nanoseconds.
+    pub cpu: u64,
+    /// CPU time of the whole VM, in nanoseconds (all its cores).
+    pub system: u64,
+    pub ncpu: u32,
+    /// Memory in use, without file cache it can drop.
+    pub mem: u64,
+}
+
+impl Usage {
+    /// Cores used between `before` and now.
+    pub fn cores_since(&self, before: &Usage) -> f64 {
+        let cpu = self.cpu.saturating_sub(before.cpu) as f64;
+        let sys = self.system.saturating_sub(before.system) as f64;
+        if sys > 0.0 { cpu / sys * self.ncpu as f64 } else { 0.0 }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PortMap {
     pub host_port: u16,
@@ -71,6 +92,50 @@ impl Docker {
     pub fn containers(&self) -> anyhow::Result<Vec<Container>> {
         let raw: Vec<RawContainer> = serde_json::from_slice(&self.get("/containers/json?all=1")?)?;
         Ok(raw.into_iter().map(Container::from).collect())
+    }
+
+    /// Counters for one running container, read without waiting for a second sample.
+    /// CPU comes out as a rate by comparing two of these (see `Usage::cores_since`).
+    pub fn usage(&self, id: &str) -> anyhow::Result<Usage> {
+        let s: RawStats = serde_json::from_slice(&self.get(&format!("/containers/{id}/stats?stream=false&one-shot=true"))?)?;
+        let cache = s.memory_stats.stats.as_ref().and_then(|m| m.inactive_file).unwrap_or(0);
+        Ok(Usage {
+            cpu: s.cpu_stats.cpu_usage.total_usage,
+            system: s.cpu_stats.system_cpu_usage,
+            ncpu: s.cpu_stats.online_cpus.max(1),
+            mem: s.memory_stats.usage.saturating_sub(cache),
+        })
+    }
+
+    /// The container's restart policy ("no", "always", "unless-stopped", "on-failure").
+    pub fn restart_policy(&self, id: &str) -> anyhow::Result<String> {
+        #[derive(Deserialize)]
+        struct Policy {
+            #[serde(rename = "Name", default)]
+            name: String,
+        }
+        #[derive(Deserialize)]
+        struct Host {
+            #[serde(rename = "RestartPolicy")]
+            restart: Option<Policy>,
+        }
+        #[derive(Deserialize)]
+        struct Inspect {
+            #[serde(rename = "HostConfig")]
+            host: Option<Host>,
+        }
+        let i: Inspect = serde_json::from_slice(&self.get(&format!("/containers/{id}/json"))?)?;
+        Ok(i.host.and_then(|h| h.restart).map(|p| p.name).filter(|n| !n.is_empty()).unwrap_or_else(|| "no".into()))
+    }
+
+    /// Memory the engine's Linux VM was given (Docker Desktop: Settings › Resources).
+    pub fn vm_limit(&self) -> anyhow::Result<u64> {
+        #[derive(Deserialize)]
+        struct Info {
+            #[serde(rename = "MemTotal", default)]
+            mem_total: u64,
+        }
+        Ok(serde_json::from_slice::<Info>(&self.get("/info")?)?.mem_total)
     }
 
     /// One-shot stats for one container. This is the expensive call: use only while
@@ -253,4 +318,20 @@ struct MemStats {
 #[derive(Deserialize, Default)]
 struct MemDetail {
     inactive_file: Option<u64>,
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::Usage;
+
+    #[test]
+    fn cpu_counters_become_cores_used_between_two_reads() {
+        // The VM had 4 cores; over 1 s of its time (4 s of CPU), the container used 2 s.
+        let before = Usage { cpu: 10_000_000_000, system: 100_000_000_000, ncpu: 4, mem: 0 };
+        let now = Usage { cpu: 12_000_000_000, system: 104_000_000_000, ncpu: 4, mem: 0 };
+        assert!((now.cores_since(&before) - 2.0).abs() < 1e-9);
+        // No time passed, or the counters went back (engine restarted): nothing, not garbage.
+        assert_eq!(now.cores_since(&now), 0.0);
+        assert_eq!(before.cores_since(&now), 0.0);
+    }
 }
