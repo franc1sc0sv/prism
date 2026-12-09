@@ -1,7 +1,7 @@
 // Data access. Inside Tauri it calls the Rust side, which talks to the daemon.
 // In a plain browser (UI work without Tauri) it reads a sample snapshot instead.
 
-import type { ActionPreview, HistoryPoint, Session, SessionDetail, Snapshot } from "./types";
+import type { ActionPreview, HistoryPoint, Report, Session, SessionDetail, Snapshot } from "./types";
 
 const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 /** Served by `prism bridge` (end-to-end tests): the page URL carries the bridge's token. */
@@ -38,6 +38,8 @@ export const api = {
   /** Running sessions, then finished ones overlapping [since, until], newest first. */
   sessions: (since: number, until?: number) => call<Session[]>("sessions", { since, until }),
   session: (id: string) => call<SessionDetail>("session", { id }),
+  /** Where CPU and memory went over [since, until]: groups, containers, commands and hints. */
+  report: (since: number, until?: number) => call<Report>("report", { since, until }),
 };
 
 async function fixture<T>(path: string, empty: T): Promise<T> {
@@ -66,6 +68,7 @@ async function mock<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
     const res = await fetch("/sample-history.json").catch(() => null);
     return (res?.ok ? await res.json() : []) as T;
   }
+  if (cmd === "report") return fixture<T>("/sample-report.json", { usage: { groups: [], containers: [], docker: null }, costs: [], hints: [] } as T);
   if (cmd === "act") return { action: "preview", preview: [] } as T;
   return true as T;
 }

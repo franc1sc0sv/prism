@@ -508,7 +508,9 @@ impl Recorder {
                     self.open.entry(id.clone()).or_insert(Open { s, root, ..Default::default() })
                 }
             };
-            let cores: f64 = ps.iter().map(|p| p.info.cores).sum();
+            // No session can use more cores than the Mac has; a bad counter must not
+            // turn into hours of CPU.
+            let cores: f64 = ps.iter().map(|p| p.info.cores).sum::<f64>().min(if m.cores > 0 { m.cores as f64 } else { f64::MAX });
             let mem: u64 = ps.iter().map(|p| p.info.mem).sum();
             let s = &mut o.s;
             if s.kind == Kind::App {
@@ -902,6 +904,15 @@ mod tests {
         assert_eq!(s.procs, 3);
         assert_eq!(s.series.len(), 3);
         assert_eq!(s.busy_s, 0.0, "the Mac was never saturated");
+    }
+
+    #[test]
+    fn a_bad_cpu_counter_cannot_add_more_cores_than_the_mac_has() {
+        let mut r = Recorder::new();
+        r.observe(tick(100, 4.0), &terminal_tree(50_000.0), &mut name_of);
+        let s = r.get("command-12-1012").unwrap();
+        assert_eq!(s.peak_cores, 10.0);
+        assert!((s.cpu_s - 20.0).abs() < 1e-9, "{}", s.cpu_s);
     }
 
     #[test]

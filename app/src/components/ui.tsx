@@ -45,6 +45,11 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M7 15l4-4 3 3 5-6" />
     </>
   ),
+  report: (
+    <>
+      <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+    </>
+  ),
   sessions: (
     <>
       <path d="M3 6h7M14 6h7M3 12h3M10 12h11M3 18h11M18 18h3" />

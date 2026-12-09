@@ -2,7 +2,7 @@
 mod actions;
 mod bridge;
 mod daemon;
-mod memreport;
+mod report;
 mod recordings;
 mod render;
 mod store;
@@ -36,20 +36,20 @@ fn main() -> anyhow::Result<()> {
                 None => anyhow::bail!("history needs the daemon: prism daemon install"),
             }
         }
-        "memory" => {
-            // prism memory [hours] [--json]
+        "report" | "memory" => {
+            // prism report [hours] [--json]
             let hours: u64 = args.iter().skip(1).find_map(|a| a.parse().ok()).unwrap_or(24);
             let since = prism_core::snapshot::now().saturating_sub(hours * 3600);
-            match daemon::request("memory", serde_json::json!({ "since": since })) {
+            match daemon::request("report", serde_json::json!({ "since": since })) {
                 Some(r) => {
                     let v = r?;
                     if args.iter().any(|a| a == "--json") {
                         println!("{}", serde_json::to_string_pretty(&v)?);
                     } else {
-                        render::memory(&v);
+                        render::report(&v);
                     }
                 }
-                None => anyhow::bail!("memory over time needs the daemon: prism daemon install"),
+                None => anyhow::bail!("the report needs the daemon: prism daemon install"),
             }
         }
         // Development and end-to-end tests: the built UI in a browser, talking to the daemon.
@@ -130,9 +130,9 @@ COMMANDS
   findings   Problems worth fixing
   json       Full snapshot as JSON
   history N  Last N minutes of history (needs the daemon)
-  memory [hours] [--json]
-             Who held memory over time: GB-hours, peaks, and who held it
-             while swap grew or memory was under pressure (needs the daemon)
+  report [hours] [--json]
+             Where CPU and memory went over time: groups, containers, the
+             commands in your projects, and what to fix (needs the daemon)
   sessions [hours] [--flagged] [--json]
              Recorded sessions (agents, commands, apps) with what they cost
              and what slowed them (needs the daemon)

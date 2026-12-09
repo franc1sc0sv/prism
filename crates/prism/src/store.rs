@@ -39,6 +39,12 @@ pub struct Point {
     pub agents: u32,
     /// Top groups: [category, label, cores, mem]
     pub g: Vec<(String, String, f64, u64)>,
+    /// Running containers: [name, image, cores, mem] (missing in older lines).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dk: Vec<(String, String, f64, u64)>,
+    /// Memory all running containers use inside Docker's VM, when Docker answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dkm: Option<u64>,
 }
 
 /// Groups kept per line: the busiest by CPU plus the biggest by memory, so a group that
@@ -79,6 +85,15 @@ impl Point {
             ctr: s.docker.containers.iter().filter(|c| c.state == "running").count() as u32,
             agents: s.agents.len() as u32,
             g,
+            dk: s
+                .docker
+                .containers
+                .iter()
+                .filter(|c| c.state == "running")
+                .filter_map(|c| Some((c.name.clone(), c.image.clone(), round(c.cores.unwrap_or(0.0)), c.mem?)))
+                .filter(|c| c.3 >= 8 << 20 || c.2 >= 0.02)
+                .collect(),
+            dkm: (s.docker.status == "ok").then_some(s.docker.containers_mem),
         }
     }
 }
@@ -194,6 +209,17 @@ fn average(batch: &[Point]) -> Point {
     }
     let g = pick(groups.into_iter().map(|((c, l), (cores, mem))| (c, l, round(cores / n), (mem as f64 / n) as u64)).collect());
     let tights: Vec<f64> = batch.iter().filter_map(|p| p.tight).collect();
+    let mut dk: HashMap<(String, String), (f64, u64)> = HashMap::new();
+    for p in batch {
+        for (name, image, cores, mem) in &p.dk {
+            let e = dk.entry((name.clone(), image.clone())).or_default();
+            e.0 += cores;
+            e.1 += mem;
+        }
+    }
+    let mut dk: Vec<(String, String, f64, u64)> = dk.into_iter().map(|((n, i), (c, m))| (n, i, round(c / n_f(batch)), (m as f64 / n_f(batch)) as u64)).collect();
+    dk.sort_by(|a, b| b.3.cmp(&a.3));
+    let dkms: Vec<u64> = batch.iter().filter_map(|p| p.dkm).collect();
     let avg_u = |f: fn(&Point) -> u64| (batch.iter().map(f).sum::<u64>() as f64 / n) as u64;
     let avg_f = |f: fn(&Point) -> f64| round(batch.iter().map(f).sum::<f64>() / n);
     Point {
@@ -209,7 +235,13 @@ fn average(batch: &[Point]) -> Point {
         ctr: batch.iter().map(|p| p.ctr).max().unwrap_or(0),
         agents: batch.iter().map(|p| p.agents).max().unwrap_or(0),
         g,
+        dk,
+        dkm: (!dkms.is_empty()).then(|| dkms.iter().sum::<u64>() / dkms.len() as u64),
     }
+}
+
+fn n_f(batch: &[Point]) -> f64 {
+    batch.len().max(1) as f64
 }
 
 #[cfg(test)]

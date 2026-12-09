@@ -220,13 +220,8 @@ fn handle(method: &str, params: &Value, shared: &Shared) -> anyhow::Result<Value
             let since = params.get("since").and_then(Value::as_u64).unwrap_or(until.saturating_sub(3600));
             Ok(serde_json::to_value(shared.store.lock().unwrap().query(since, until))?)
         }
-        // Memory over time per group, from the same history (see memreport.rs).
-        "memory" => {
-            let until = params.get("until").and_then(Value::as_u64).unwrap_or_else(now);
-            let since = params.get("since").and_then(Value::as_u64).unwrap_or(until.saturating_sub(86400));
-            let points = shared.store.lock().unwrap().query(since, until);
-            Ok(serde_json::to_value(crate::memreport::report(&points, since, until))?)
-        }
+        // Where resources went over a window (see report.rs).
+        "report" => report(params, shared),
         "stats" => Ok(json!({
             "history_bytes": shared.store.lock().unwrap().size_bytes(),
             "sessions_bytes": shared.recordings.lock().unwrap().size_bytes(),
@@ -258,6 +253,21 @@ fn live_sessions(shared: &Shared, rec: &Recordings) -> Vec<Session> {
             s
         })
         .collect()
+}
+
+/// `report {since?, until?}`: usage per group and container from the history, costs per
+/// kind of work from the sessions (running and finished), and hints.
+fn report(params: &Value, shared: &Shared) -> anyhow::Result<Value> {
+    let until = params.get("until").and_then(Value::as_u64).unwrap_or_else(now);
+    let since = params.get("since").and_then(Value::as_u64).unwrap_or(until.saturating_sub(86400));
+    let cores = shared.latest.read().unwrap().machine.cores;
+    let points = shared.store.lock().unwrap().query(since, until);
+    let usage = crate::report::usage(&points, since, until, cores);
+    let rec = shared.recordings.lock().unwrap();
+    let sessions: Vec<Session> = live_sessions(shared, &rec).into_iter().chain(rec.list(since, until, None)).collect();
+    let costs = crate::report::costs(&sessions);
+    let hints = crate::report::hints(&usage, &costs);
+    Ok(json!({ "usage": usage, "costs": costs, "hints": hints }))
 }
 
 /// `sessions {since?, until?, kind?, flagged?, limit?}`: running sessions, then finished

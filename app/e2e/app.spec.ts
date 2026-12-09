@@ -238,6 +238,24 @@ test("history: the chart fills in and switches between measures", async ({ page 
   }
 });
 
+test("report: shows where resources went, per group and per command", async ({ page }) => {
+  test.setTimeout(90_000);
+  const spin = await run("e2e-spin", ["--secs", "6", "--mem", "300"]);
+  try {
+    expect(await gone(spin, 30_000)).toBe(true);
+    await open(page, "report");
+    await expect(page.locator(".strip")).toContainText("cores on average", { timeout: 20_000 });
+    await expect(page.locator(".tbl .tr").first()).toBeVisible();
+    await page.getByRole("button", { name: "Commands", exact: true }).click();
+    await expect(page.locator(".tbl .tr", { hasText: "e2e-spin" }).first()).toBeVisible({ timeout: 20_000 });
+    const report = await rpc<{ usage: { points: number }; costs: { label: string }[] }>("report");
+    expect(report.usage.points).toBeGreaterThan(0);
+    expect(report.costs.some((c) => c.label.includes("e2e-spin"))).toBe(true);
+  } finally {
+    kill(spin);
+  }
+});
+
 test("services: shows what runs, or says plainly that nothing does", async ({ page }) => {
   await open(page, "services");
   const snap = await rpc<{ services: unknown[] }>("snapshot");

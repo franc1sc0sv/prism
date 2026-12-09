@@ -228,6 +228,88 @@ export interface Session {
   series?: SessionSample[];
 }
 
+export interface GroupUsage {
+  category: string;
+  label: string;
+  core_h: number;
+  avg_cores: number;
+  peak_cores: number;
+  sat_core_h: number;
+  gb_h: number;
+  avg: number;
+  peak: number;
+  peak_t: number;
+  held_in_growth: number;
+  grew_in_growth: number;
+  tight_gb_h: number;
+}
+
+export interface ContainerUsage {
+  name: string;
+  image: string;
+  gb_h: number;
+  avg: number;
+  peak: number;
+  core_h: number;
+  first: number;
+  last: number;
+}
+
+export interface Usage {
+  since: number;
+  until: number;
+  hours: number;
+  points: number;
+  cores: number;
+  avg_cpu: number;
+  peak_cpu: number;
+  saturated_hours: number;
+  avg_used: number;
+  peak_used: number;
+  peak_swap: number;
+  swap_start: number;
+  swap_end: number;
+  peak_compressed: number;
+  tight_hours: number;
+  tight_known_hours: number;
+  growth_hours: number;
+  swap_growth: number;
+  compressed_growth: number;
+  groups: GroupUsage[];
+  containers: ContainerUsage[];
+  docker: { vm_gb_h: number; containers_gb_h: number; extra_avg: number; extra_peak: number } | null;
+}
+
+export interface Cost {
+  kind: SessionKind;
+  label: string;
+  project: string | null;
+  runs: number;
+  running: number;
+  core_h: number;
+  hours: number;
+  gb_h: number;
+  peak_mem: number;
+  avg_peak_mem: number;
+  saturated_runs: number;
+  squeeze_runs: number;
+  slowed_runs: number;
+  leak_runs: number;
+  last: number;
+}
+
+export interface Hint {
+  level: "high" | "medium" | "low";
+  text: string;
+  action?: string;
+}
+
+export interface Report {
+  usage: Usage;
+  costs: Cost[];
+  hints: Hint[];
+}
+
 export interface Usual {
   runs: number;
   cpu_s: number;

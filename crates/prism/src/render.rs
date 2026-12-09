@@ -119,39 +119,117 @@ fn short_dur(s: f64) -> String {
     }
 }
 
-/// `prism memory`: who held memory over time, from the daemon's history.
-pub fn memory(v: &serde_json::Value) {
-    let u = |k: &str| v.get(k).and_then(serde_json::Value::as_u64).unwrap_or(0);
-    let f = |k: &str| v.get(k).and_then(serde_json::Value::as_f64).unwrap_or(0.0);
-    let groups = v.get("groups").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+/// `prism report`: where CPU and memory went over time, and what to fix.
+pub fn report(v: &serde_json::Value) {
+    use serde_json::Value;
+    let num = |x: &Value, k: &str| x.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+    let int = |x: &Value, k: &str| x.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let txt = |x: &Value, k: &str| x.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let list = |x: &Value, k: &str| x.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+    let u = v.get("usage").cloned().unwrap_or(Value::Null);
+    let groups = list(&u, "groups");
     if groups.is_empty() {
         println!("No history in this window yet. The daemon records it while it runs.");
         return;
     }
-    println!("  {:.1} h of history · memory used {} on average, {} at most", f("hours"), gb(u("avg_used")), gb(u("peak_used")));
-    let compressed = if u("peak_compressed") > 0 { format!(" · compressed peak {}", gb(u("peak_compressed"))) } else { String::new() };
-    println!("  Swap {} → {} (peak {}){compressed}", gb(u("swap_start")), gb(u("swap_end")), gb(u("peak_swap")));
-    let known = f("tight_known_hours") > 0.0;
-    if known {
-        println!("  Under pressure {:.1} h of the {:.1} h that recorded it", f("tight_hours"), f("tight_known_hours"));
-    }
+    println!("  {:.1} h of history", num(&u, "hours"));
     println!(
-        "  Swap or compressed memory grew during {:.1} h (swap +{}, compressed +{})\n",
-        f("growth_hours"),
-        gb(u("swap_growth")),
-        gb(u("compressed_growth"))
+        "  CPU     {:.1} cores on average, {:.1} at most · saturated {:.1} h",
+        num(&u, "avg_cpu"),
+        num(&u, "peak_cpu"),
+        num(&u, "saturated_hours")
     );
-    println!("  {:<34} {:>8} {:>8} {:>8} {:>15} {:>10}", "GROUP", "GB-H", "AVG", "PEAK", "WHEN SWAP GREW", "PRESSURE");
-    for g in groups.iter().take(20) {
-        let s = |k: &str| g.get(k).and_then(serde_json::Value::as_str).unwrap_or("");
-        let gu = |k: &str| g.get(k).and_then(serde_json::Value::as_u64).unwrap_or(0);
-        let gf = |k: &str| g.get(k).and_then(serde_json::Value::as_f64).unwrap_or(0.0);
-        let cat = serde_json::from_value::<prism_core::classify::Category>(serde_json::Value::String(s("category").into())).map(|c| c.title()).unwrap_or("");
-        let name = format!("{cat} · {}", s("label"));
-        let grew = if gu("grew_in_growth") >= 64 << 20 { format!("{} +{}", gb(gu("held_in_growth")), gb(gu("grew_in_growth"))) } else { gb(gu("held_in_growth")) };
-        let tight = if known { format!("{:.1} GB-h", gf("tight_gb_h")) } else { "–".into() };
-        println!("  {:<34} {:>8.1} {:>8} {:>8} {:>15} {:>10}", truncate(&name, 34), gf("gb_h"), gb(gu("avg")), gb(gu("peak")), grew, tight);
+    let tight = if num(&u, "tight_known_hours") > 0.0 { format!(" · under pressure {:.1} of {:.1} h", num(&u, "tight_hours"), num(&u, "tight_known_hours")) } else { String::new() };
+    println!("  Memory  {} on average, {} at most{tight}", gb(int(&u, "avg_used")), gb(int(&u, "peak_used")));
+    println!(
+        "  Swap    {} → {} (peak {}) · grew during {:.1} h",
+        gb(int(&u, "swap_start")),
+        gb(int(&u, "swap_end")),
+        gb(int(&u, "peak_swap")),
+        num(&u, "growth_hours")
+    );
+
+    let hints = list(v, "hints");
+    if !hints.is_empty() {
+        println!("\n  WHAT TO FIX");
+        for h in &hints {
+            let mark = match txt(h, "level").as_str() { "high" => "!!", "medium" => "! ", _ => "· " };
+            println!("  {mark} {}", txt(h, "text"));
+        }
     }
-    println!("\n  GB-H = memory held over time. WHEN SWAP GREW = average held while swap or compressed");
-    println!("  memory grew (+ the sum of its own rises then). PRESSURE = GB-hours held under pressure.");
+
+    let known = num(&u, "tight_known_hours") > 0.0;
+    println!("\n  {:<32} {:>7} {:>6} {:>7} {:>8} {:>8} {:>14} {:>9}", "GROUP", "CORE-H", "PEAK", "GB-H", "AVG", "PEAK", "WHEN SWAP GREW", "PRESSURE");
+    for g in groups.iter().take(20) {
+        let cat = serde_json::from_value::<prism_core::classify::Category>(Value::String(txt(g, "category"))).map(|c| c.title()).unwrap_or("");
+        let name = format!("{cat} · {}", txt(g, "label"));
+        let grew = if int(g, "grew_in_growth") >= 64 << 20 { format!("{} +{}", gb(int(g, "held_in_growth")), gb(int(g, "grew_in_growth"))) } else { gb(int(g, "held_in_growth")) };
+        let tight = if known { format!("{:.1} GB-h", num(g, "tight_gb_h")) } else { "–".into() };
+        println!(
+            "  {:<32} {:>7.1} {:>6.1} {:>7.1} {:>8} {:>8} {:>14} {:>9}",
+            truncate(&name, 32),
+            num(g, "core_h"),
+            num(g, "peak_cores"),
+            num(g, "gb_h"),
+            gb(int(g, "avg")),
+            gb(int(g, "peak")),
+            grew,
+            tight
+        );
+    }
+
+    let ctrs = list(&u, "containers");
+    if !ctrs.is_empty() {
+        if let Some(d) = u.get("docker").filter(|d| !d.is_null()) {
+            println!(
+                "\n  Docker: VM {:.1} GB-h, containers {:.1} GB-h · the VM held {} more than its containers on average ({} at most)",
+                num(d, "vm_gb_h"),
+                num(d, "containers_gb_h"),
+                gb(int(d, "extra_avg")),
+                gb(int(d, "extra_peak"))
+            );
+        }
+        println!("  {:<32} {:<28} {:>7} {:>8} {:>8} {:>7}", "CONTAINER", "IMAGE", "GB-H", "AVG", "PEAK", "CORE-H");
+        for c in ctrs.iter().take(15) {
+            println!(
+                "  {:<32} {:<28} {:>7.1} {:>8} {:>8} {:>7.2}",
+                truncate(&txt(c, "name"), 32),
+                truncate(&txt(c, "image"), 28),
+                num(c, "gb_h"),
+                gb(int(c, "avg")),
+                gb(int(c, "peak")),
+                num(c, "core_h")
+            );
+        }
+    }
+
+    let costs = list(v, "costs");
+    let work: Vec<&Value> = costs.iter().filter(|c| txt(c, "kind") == "command").take(20).collect();
+    if !work.is_empty() {
+        println!("\n  {:<40} {:>5} {:>7} {:>7} {:>9} {:>9}  {}", "COMMAND · PROJECT", "RUNS", "CORE-H", "GB-H", "PEAK MEM", "USUAL", "FLAGGED");
+        for c in work {
+            let name = match c.get("project").and_then(Value::as_str) {
+                Some(p) => format!("{} · {p}", txt(c, "label")),
+                None => txt(c, "label"),
+            };
+            let mut flagged = Vec::new();
+            for (k, word) in [("saturated_runs", "saturated"), ("squeeze_runs", "squeezed"), ("slowed_runs", "slowed"), ("leak_runs", "growing")] {
+                if int(c, k) > 0 {
+                    flagged.push(format!("{word} ×{}", int(c, k)));
+                }
+            }
+            println!(
+                "  {:<40} {:>5} {:>7.2} {:>7.1} {:>9} {:>9}  {}",
+                truncate(&name, 40),
+                int(c, "runs"),
+                num(c, "core_h"),
+                num(c, "gb_h"),
+                gb(int(c, "peak_mem")),
+                gb(int(c, "avg_peak_mem")),
+                flagged.join(", ")
+            );
+        }
+    }
+    println!("\n  CORE-H = CPU over time (1 = one core busy for an hour). GB-H = memory held over time.");
+    println!("  WHEN SWAP GREW = average held while swap grew (+ its own rises then).");
 }

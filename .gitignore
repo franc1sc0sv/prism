@@ -5,6 +5,7 @@ dist/
 *.log
 app/src-tauri/target
 app/src-tauri/gen
+app/public/sample-*.json
 app/public/sample-snapshot.json
 app/src-tauri/binaries/*
 !app/src-tauri/binaries/.gitkeep

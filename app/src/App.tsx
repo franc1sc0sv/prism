@@ -10,8 +10,9 @@ import { Agents } from "./screens/Agents";
 import { History } from "./screens/History";
 import { Ports } from "./screens/Ports";
 import { Sessions } from "./screens/Sessions";
+import { Report } from "./screens/Report";
 
-export type Screen = "overview" | "processes" | "services" | "ports" | "agents" | "sessions" | "history";
+export type Screen = "overview" | "processes" | "services" | "ports" | "agents" | "sessions" | "history" | "report";
 
 /** Recent samples for the sparklines on the overview. */
 export interface Series {
@@ -32,6 +33,7 @@ const SCREENS: { id: Screen; title: string }[] = [
   { id: "agents", title: "AI agents" },
   { id: "sessions", title: "Sessions" },
   { id: "history", title: "History" },
+  { id: "report", title: "Report" },
 ];
 
 export function App() {
@@ -158,6 +160,8 @@ export function App() {
           <Agents snap={snap} go={go} />
         ) : screen === "sessions" ? (
           <Sessions key={query} snap={snap} initial={query} />
+        ) : screen === "report" ? (
+          <Report onChanged={refresh} />
         ) : (
           <History snap={snap} />
         )}
