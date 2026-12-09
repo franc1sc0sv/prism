@@ -107,27 +107,6 @@ impl Docker {
         })
     }
 
-    /// The container's restart policy ("no", "always", "unless-stopped", "on-failure").
-    pub fn restart_policy(&self, id: &str) -> anyhow::Result<String> {
-        #[derive(Deserialize)]
-        struct Policy {
-            #[serde(rename = "Name", default)]
-            name: String,
-        }
-        #[derive(Deserialize)]
-        struct Host {
-            #[serde(rename = "RestartPolicy")]
-            restart: Option<Policy>,
-        }
-        #[derive(Deserialize)]
-        struct Inspect {
-            #[serde(rename = "HostConfig")]
-            host: Option<Host>,
-        }
-        let i: Inspect = serde_json::from_slice(&self.get(&format!("/containers/{id}/json"))?)?;
-        Ok(i.host.and_then(|h| h.restart).map(|p| p.name).filter(|n| !n.is_empty()).unwrap_or_else(|| "no".into()))
-    }
-
     /// Memory the engine's Linux VM was given (Docker Desktop: Settings › Resources).
     pub fn vm_limit(&self) -> anyhow::Result<u64> {
         #[derive(Deserialize)]

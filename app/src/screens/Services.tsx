@@ -270,7 +270,7 @@ function DockerMemory({ d, onRelease }: { d: Snapshot["docker"]; onRelease: () =
       <div className="docker-why">
         <div className="meta">
           {idle >= 2 ** 30
-            ? `${mem(idle)} is memory Linux used earlier, mostly file cache. Docker keeps it until it restarts; macOS compresses or swaps it.`
+            ? `${mem(idle)} is mostly file cache Linux kept from earlier work. Docker holds it until it's cleared; macOS compresses or swaps it meanwhile.`
             : "Docker is holding about what its containers use."}
         </div>
         {idle >= 2 ** 30 ? (

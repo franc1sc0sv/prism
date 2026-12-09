@@ -226,7 +226,7 @@ export function useAction(onDone?: () => void) {
 
   const close = () => !busy && (setSheet(null), setError(null));
   const items = sheet?.preview.preview ?? [];
-  const engine = items.some((p) => p.kind === "engine") || !!sheet?.preview.results?.some((r) => r.id === "docker-desktop");
+  const engine = items.some((p) => p.kind === "engine") || !!sheet?.preview.results?.some((r) => r.id === "docker-cache");
   const element =
     sheet || error ? (
       <div className="scrim" onClick={close}>
@@ -242,7 +242,9 @@ export function useAction(onDone?: () => void) {
               <h3>{sheet.title}</h3>
               <div className="meta">
                 {engine
-                  ? "Docker is restarting. Its memory goes back to macOS; containers set to restart come back in about a minute."
+                  ? sheet.preview.results.every((r) => r.ok)
+                    ? "Docker's VM let go of its file cache. The memory goes back to macOS over the next few seconds."
+                    : "Docker's VM could not clear its file cache."
                   : `Done: ${sheet.preview.results.filter((r) => r.ok).length} of ${sheet.preview.results.length} succeeded.`}
               </div>
               <div className="items">

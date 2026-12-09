@@ -50,6 +50,8 @@ pub struct Sampler {
     /// Taken off the parent's reaped-children counter so nothing is counted twice.
     counted: HashMap<i32, u64>,
     prev_at: Option<Instant>,
+    /// Wall clock of the previous sample, in seconds since the epoch.
+    prev_wall: u64,
     args_cache: HashMap<(i32, u64), Option<String>>,
 }
 
@@ -64,7 +66,7 @@ impl Sampler {
         let mut tb = libc::mach_timebase_info { numer: 1, denom: 1 };
         // SAFETY: plain out-parameter call.
         unsafe { libc::mach_timebase_info(&mut tb) };
-        Self { timebase: (tb.numer, tb.denom), prev: HashMap::new(), counted: HashMap::new(), prev_at: None, args_cache: HashMap::new() }
+        Self { timebase: (tb.numer, tb.denom), prev: HashMap::new(), counted: HashMap::new(), prev_at: None, prev_wall: 0, args_cache: HashMap::new() }
     }
 
     /// Take one snapshot of every process. `cores` is 0 on the first call.
@@ -76,11 +78,13 @@ impl Sampler {
     pub fn sample(&mut self) -> Vec<ProcInfo> {
         let now = Instant::now();
         let elapsed_ns = self.prev_at.map(|t| now.duration_since(t).as_nanos() as f64);
+        let wall = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let mut out = Vec::with_capacity(1024);
         let mut next_prev = HashMap::with_capacity(self.prev.len().max(1024));
         let ns = |ticks: u64| ticks * self.timebase.0 as u64 / self.timebase.1 as u64;
 
         let mut rows = Vec::with_capacity(1024);
+        let mut seen = std::collections::HashSet::with_capacity(1024);
         for pid in list_pids() {
             let Some(bsd) = bsd_info(pid) else { continue };
             let (own, child, mem, resident, readable) = match rusage(pid) {
@@ -93,12 +97,20 @@ impl Sampler {
                 ),
                 None => (0, 0, 0, 0, false),
             };
-            next_prev.insert((pid, bsd.start), Prev { own, child, ppid: bsd.ppid });
+            let key = (pid, bsd.start);
+            seen.insert(key);
+            if readable {
+                next_prev.insert(key, Prev { own, child, ppid: bsd.ppid });
+            } else if let Some(p) = self.prev.get(&key) {
+                // Unreadable for a moment: keep the last real counters as the baseline.
+                // A zero baseline would count its whole lifetime as this interval.
+                next_prev.insert(key, *p);
+            }
             rows.push((pid, bsd, own, child, mem, resident, readable));
         }
         // Processes gone since the last sample: what was counted for them moves to their parent.
         for (key, p) in &self.prev {
-            if !next_prev.contains_key(key) {
+            if !seen.contains(key) {
                 *self.counted.entry(p.ppid).or_default() += p.own + p.child;
             }
         }
@@ -115,7 +127,9 @@ impl Sampler {
                     own.saturating_sub(before.own) + reaped - already
                 }
                 // New since the last sample: everything it used happened in this interval.
-                (Some(_), None) => own + child,
+                // One that is older but had no baseline gets one now and counts from the next sample.
+                (Some(_), None) if started_since(bsd.start, self.prev_wall) => own + child,
+                (Some(_), None) => 0,
                 _ => 0,
             };
             let cores = match elapsed_ns {
@@ -137,11 +151,12 @@ impl Sampler {
                 readable,
             });
         }
-        self.args_cache.retain(|k, _| next_prev.contains_key(k));
-        let live: std::collections::HashSet<i32> = next_prev.keys().map(|k| k.0).collect();
+        self.args_cache.retain(|k, _| seen.contains(k));
+        let live: std::collections::HashSet<i32> = seen.iter().map(|k| k.0).collect();
         self.counted.retain(|pid, left| *left > 0 && live.contains(pid));
         self.prev = next_prev;
         self.prev_at = Some(now);
+        self.prev_wall = wall;
         out
     }
 
@@ -172,6 +187,12 @@ struct Bsd {
     uid: u32,
     name: String,
     start: u64,
+}
+
+/// Whether a process started after the previous sample. Start times have one-second
+/// resolution, so a process started in the same second as that sample counts as new.
+fn started_since(start: u64, prev_wall: u64) -> bool {
+    start >= prev_wall
 }
 
 fn bsd_info(pid: i32) -> Option<Bsd> {
@@ -248,4 +269,53 @@ pub fn cwd(pid: i32) -> Option<String> {
     // vip_path is declared as [[c_char; 32]; 32]; it is one 1024-byte C string.
     let flat: &[libc::c_char] = info.pvi_cdir.vip_path.as_flattened();
     cstr(flat)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn burn(ms: u64) {
+        let until = Instant::now() + std::time::Duration::from_millis(ms);
+        let mut x = 0u64;
+        while Instant::now() < until {
+            x = std::hint::black_box(x.wrapping_mul(31).wrapping_add(7));
+        }
+    }
+
+    fn mine(list: &[ProcInfo]) -> &ProcInfo {
+        list.iter().find(|p| p.pid == std::process::id() as i32).expect("own process is listed")
+    }
+
+    #[test]
+    fn a_process_seen_without_a_baseline_does_not_report_its_whole_lifetime() {
+        burn(400);
+        // Start times have one-second resolution: make sure this process is clearly older
+        // than the first sample, so it can't pass for one that just started.
+        let start = bsd_info(std::process::id() as i32).expect("own bsd info").start;
+        while std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() <= start {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let mut s = Sampler::new();
+        s.sample();
+        // As if the previous sample could not read this process (it was busy exiting a
+        // syscall, or macOS hid it for a moment): no baseline for it.
+        let me = std::process::id() as i32;
+        s.prev.retain(|k, _| k.0 != me);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let cores = mine(&s.sample()).cores;
+        assert!(cores <= 1.0, "an old process without a baseline reported {cores} cores");
+
+        // The baseline it got now makes the next interval count again.
+        burn(200);
+        let cores = mine(&s.sample()).cores;
+        assert!(cores > 0.3, "work after the baseline is counted, got {cores}");
+    }
+
+    #[test]
+    fn a_process_started_since_the_last_sample_counts_from_its_start() {
+        assert!(started_since(100, 100));
+        assert!(started_since(101, 100));
+        assert!(!started_since(99, 100));
+    }
 }
