@@ -122,6 +122,28 @@ fn leftover_containers_are_test_or_throwaway_ones_only() {
     assert!(!container("Big_Name", None, &[]).is_leftover_candidate());
 }
 
+#[test]
+fn containers_of_a_test_run_that_is_still_going_are_not_leftovers() {
+    let tc = |name: &str, session: &str, ryuk: bool| {
+        let mut c = container(name, None, &["org.testcontainers"]);
+        c.labels.insert("org.testcontainers.session-id".into(), session.into());
+        if ryuk {
+            c.labels.insert("org.testcontainers.ryuk".into(), "true".into());
+        }
+        c
+    };
+    let all = vec![
+        tc("testcontainers-ryuk-live", "live", true),
+        tc("brave_goldberg", "live", false),
+        // Ryuk was disabled or killed: nothing will remove this one.
+        tc("zen_cray", "dead", false),
+        container("flamboyant_fermat", None, &[]),
+        container("shop-db-1", None, &[]),
+    ];
+    let names: Vec<&str> = prism_core::docker::leftovers(&all).iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, vec!["zen_cray", "flamboyant_fermat"]);
+}
+
 /// Cores attributed to `pid` in a sample, times the interval: CPU seconds credited to it.
 fn credited(procs: &[prism_core::sampler::ProcInfo], pid: i32, dt: f64) -> f64 {
     procs.iter().filter(|p| p.pid == pid).map(|p| p.cores * dt).sum()

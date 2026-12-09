@@ -211,7 +211,8 @@ test("AI sessions: an agent is shown live, then recorded with the commands it ra
     expect(await gone([agent], 30_000)).toBe(true);
     await open(page, "sessions");
     await page.getByRole("button", { name: "AI", exact: true }).click();
-    const row = page.locator(".tr", { hasText: "Claude Code" }).first();
+    // Real agent sessions on this Mac are listed first, as running; the test's has finished.
+    const row = page.locator(".tr", { hasText: "Claude Code", hasNot: page.locator(".dot.live") }).first();
     await expect(row).toBeVisible({ timeout: 15_000 });
     await row.click();
     await expect(page.locator(".detail .d-head")).toContainText(`pid ${agent}`);

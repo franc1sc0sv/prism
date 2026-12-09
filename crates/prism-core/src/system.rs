@@ -25,7 +25,7 @@ pub struct Memory {
     pub cached: u64,
     pub swap_used: u64,
     pub swap_total: u64,
-    /// 0 = normal, 1 = warning, 2 = critical (kern.memorystatus_vm_pressure_level).
+    /// 0 = normal, 1 = warning, 2 = critical (see `pressure_level`).
     pub pressure: u8,
 }
 
@@ -83,12 +83,20 @@ pub fn memory() -> Memory {
         m.swap_used = swap.xsu_used;
         m.swap_total = swap.xsu_total;
     }
-    m.pressure = match sysctl_u32("kern.memorystatus_vm_pressure_level").unwrap_or(1) {
+    m.pressure = pressure_level(sysctl_u32("kern.memorystatus_vm_pressure_level").unwrap_or(1));
+    m
+}
+
+/// The kernel's pressure level (`kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning,
+/// 4 critical) as 0, 1 or 2. It is the level `memory_pressure` reports and the one macOS
+/// uses to ask apps to free memory. The snapshot, the history and the session recordings
+/// all read it from the same sample, so they always agree on what "under pressure" means.
+pub fn pressure_level(raw: u32) -> u8 {
+    match raw {
         4 => 2,
         2 => 1,
         _ => 0,
-    };
-    m
+    }
 }
 
 /// The volume holding user data. On modern macOS that is the Data volume, not `/`.
@@ -192,5 +200,28 @@ fn sysctl_string(name: &str) -> Option<String> {
         }
         let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
         Some(String::from_utf8_lossy(&buf[..end]).into_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pressure_levels_follow_the_kernel() {
+        assert_eq!(pressure_level(1), 0, "normal");
+        assert_eq!(pressure_level(2), 1, "warning");
+        assert_eq!(pressure_level(4), 2, "critical");
+        assert_eq!(pressure_level(0), 0, "unknown counts as normal");
+    }
+
+    #[test]
+    fn the_snapshot_reads_the_same_level_as_memory_pressure() {
+        let raw = sysctl_u32("kern.memorystatus_vm_pressure_level").expect("macOS reports a pressure level");
+        assert!([1, 2, 4].contains(&raw), "{raw}");
+        // Read twice around the snapshot: it can change in between, but rarely.
+        let m = memory();
+        let after = pressure_level(sysctl_u32("kern.memorystatus_vm_pressure_level").unwrap());
+        assert!(m.pressure == pressure_level(raw) || m.pressure == after);
     }
 }

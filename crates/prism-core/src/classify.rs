@@ -152,7 +152,7 @@ impl Classifier {
         let mut out = Vec::with_capacity(procs.len());
         for (i, p) in procs.iter().enumerate() {
             let (mut category, mut label, project) = base[i].clone();
-            let mut app = bundle_name(&p.path);
+            let mut app = app_bundle(&p.path);
             let mut agent = None;
             let mut cur = p.ppid;
             let mut hops = 0;
@@ -162,7 +162,7 @@ impl Classifier {
                     agent = Some(cur);
                 }
                 if app.is_none() {
-                    app = bundle_name(&procs[j].path);
+                    app = app_bundle(&procs[j].path);
                 }
                 cur = procs[j].ppid;
                 hops += 1;
@@ -171,7 +171,7 @@ impl Classifier {
                 && let Some(r) = responsible_pid(p.pid)
                 && let Some(&j) = by_pid.get(&r)
             {
-                app = bundle_name(&procs[j].path);
+                app = app_bundle(&procs[j].path);
             }
             // A VM is labelled by the app that runs it ("Docker", "UTM"…).
             if category == Category::Vm
@@ -206,7 +206,7 @@ impl Classifier {
                 return (r.category, r.label.clone(), self.project_of(&p.path).or_else(|| cwd_project(p.pid, &self.home)));
             }
         }
-        if let Some(app) = bundle_name(&p.path) {
+        if let Some(app) = app_bundle(&p.path) {
             return (Category::App, app, None);
         }
         if is_system_path(&p.path) || p.path.is_empty() {
@@ -292,6 +292,16 @@ pub fn bundle_name(path: &str) -> Option<String> {
     let before = &path[..idx];
     let name = before.rsplit('/').next()?;
     (!name.is_empty()).then(|| name.to_string())
+}
+
+/// The app a process belongs to, or None when its bundle is part of macOS itself
+/// (loginwindow, Dock, ControlCenter, WiFiAgent… under `/System/Library` and friends).
+/// Those count as macOS, not as apps. Apple apps people open themselves live in
+/// `/System/Applications` (Notes, Terminal) or the Safari cryptex, and stay apps.
+pub fn app_bundle(path: &str) -> Option<String> {
+    let name = bundle_name(path)?;
+    let user_facing = path.contains("/System/Applications/") || path.contains("/Cryptexes/App/");
+    (user_facing || !is_system_path(path)).then_some(name)
 }
 
 fn is_system_path(p: &str) -> bool {
@@ -389,6 +399,29 @@ mod tests {
             Some("Slack")
         );
         assert_eq!(bundle_name("/usr/bin/top"), None);
+    }
+
+    #[test]
+    fn bundles_that_are_part_of_macos_are_not_apps() {
+        for path in [
+            "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow",
+            "/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
+            "/System/Library/CoreServices/WiFiAgent.app/Contents/MacOS/WiFiAgent",
+            "/System/Library/PrivateFrameworks/SiriUI.framework/Siri.app/Contents/MacOS/Siri",
+            "/Library/Apple/System/Library/CoreServices/XProtect.app/Contents/MacOS/XProtect",
+            "/usr/libexec/Foo.app/Contents/MacOS/Foo",
+        ] {
+            assert_eq!(app_bundle(path), None, "{path}");
+        }
+        for (path, name) in [
+            ("/System/Applications/Notes.app/Contents/MacOS/Notes", "Notes"),
+            ("/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal", "Terminal"),
+            ("/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari", "Safari"),
+            ("/Applications/Slack.app/Contents/MacOS/Slack", "Slack"),
+            ("/Library/Application Support/Vendor/Agent.app/Contents/MacOS/Agent", "Agent"),
+        ] {
+            assert_eq!(app_bundle(path).as_deref(), Some(name), "{path}");
+        }
     }
 
     #[test]

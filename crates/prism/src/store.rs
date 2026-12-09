@@ -4,8 +4,9 @@
 //! tier 1: one line per minute (averages), kept 7 days
 //! tier 2: one line per 15 minutes (averages), kept 90 days
 //!
-//! Each line holds machine totals plus the top groups. Roughly 1 KB per line, so
-//! the three tiers stay around 20 MB. Files are trimmed in place once an hour.
+//! Each line holds machine totals plus the top groups (by CPU and by memory). Roughly
+//! 1–2 KB per line, so the three tiers stay around 30 MB. Files are trimmed in place once
+//! an hour.
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
@@ -23,6 +24,13 @@ pub struct Point {
     pub cpu: f64,
     pub mem: u64,
     pub swap: u64,
+    /// Compressed memory, in bytes (missing in lines written before it was recorded).
+    #[serde(default)]
+    pub cmp: u64,
+    /// Share of the interval memory was under pressure (0..1): 0 or 1 for one sample, an
+    /// average once rolled up. None in lines written before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tight: Option<f64>,
     pub disk: u64,
     pub rx: f64,
     pub tx: f64,
@@ -33,20 +41,38 @@ pub struct Point {
     pub g: Vec<(String, String, f64, u64)>,
 }
 
+/// Groups kept per line: the busiest by CPU plus the biggest by memory, so a group that
+/// holds gigabytes while idle is never dropped for one that only uses a little CPU.
+const BY_CPU: usize = 16;
+const BY_MEM: usize = 12;
+
+fn pick(mut g: Vec<(String, String, f64, u64)>) -> Vec<(String, String, f64, u64)> {
+    g.sort_by(|a, b| b.2.total_cmp(&a.2).then(b.3.cmp(&a.3)));
+    let mut keep: Vec<_> = g.iter().filter(|x| x.2 >= 0.02).take(BY_CPU).cloned().collect();
+    g.sort_by(|a, b| b.3.cmp(&a.3));
+    for x in g.into_iter().filter(|x| x.3 >= 128 << 20).take(BY_MEM) {
+        if !keep.iter().any(|k| k.0 == x.0 && k.1 == x.1) {
+            keep.push(x);
+        }
+    }
+    keep
+}
+
 impl Point {
     pub fn from_snapshot(s: &Snapshot) -> Self {
-        let g = s
-            .groups
-            .iter()
-            .filter(|g| g.cores >= 0.02 || g.mem >= 256 << 20)
-            .take(16)
-            .map(|g| (serde_json::to_value(g.category).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default(), g.label.clone(), round(g.cores), g.mem))
-            .collect();
+        let g = pick(
+            s.groups
+                .iter()
+                .map(|g| (serde_json::to_value(g.category).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default(), g.label.clone(), round(g.cores), g.mem))
+                .collect(),
+        );
         Point {
             t: s.ts,
             cpu: round(s.cpu.busy),
             mem: s.memory.used,
             swap: s.memory.swap_used,
+            cmp: s.memory.compressed,
+            tight: Some(if s.memory.pressure >= 1 { 1.0 } else { 0.0 }),
             disk: s.disk.used,
             rx: s.net.rx_rate.round(),
             tx: s.net.tx_rate.round(),
@@ -166,10 +192,8 @@ fn average(batch: &[Point]) -> Point {
             e.1 += mem;
         }
     }
-    let mut g: Vec<(String, String, f64, u64)> =
-        groups.into_iter().map(|((c, l), (cores, mem))| (c, l, round(cores / n), (mem as f64 / n) as u64)).collect();
-    g.sort_by(|a, b| b.2.total_cmp(&a.2));
-    g.truncate(16);
+    let g = pick(groups.into_iter().map(|((c, l), (cores, mem))| (c, l, round(cores / n), (mem as f64 / n) as u64)).collect());
+    let tights: Vec<f64> = batch.iter().filter_map(|p| p.tight).collect();
     let avg_u = |f: fn(&Point) -> u64| (batch.iter().map(f).sum::<u64>() as f64 / n) as u64;
     let avg_f = |f: fn(&Point) -> f64| round(batch.iter().map(f).sum::<f64>() / n);
     Point {
@@ -177,6 +201,8 @@ fn average(batch: &[Point]) -> Point {
         cpu: avg_f(|p| p.cpu),
         mem: avg_u(|p| p.mem),
         swap: avg_u(|p| p.swap),
+        cmp: avg_u(|p| p.cmp),
+        tight: (!tights.is_empty()).then(|| round(tights.iter().sum::<f64>() / tights.len() as f64)),
         disk: batch.last().map(|p| p.disk).unwrap_or(0),
         rx: avg_f(|p| p.rx),
         tx: avg_f(|p| p.tx),

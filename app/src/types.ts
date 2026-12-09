@@ -218,6 +218,11 @@ export interface Session {
   mac_busy?: number;
   /** Seconds memory was under pressure. */
   tight_s: number;
+  /** While memory was under pressure: this session's memory and the Mac's in use, in byte-seconds. */
+  own_tight?: number;
+  mac_tight?: number;
+  /** Who else held the most memory while memory was under pressure (byte-seconds). */
+  holders?: { label: string; kind: SessionKind; mem_s: number }[];
   others: { label: string; kind: SessionKind; cpu_s: number }[];
   flags: SessionFlag[];
   series?: SessionSample[];

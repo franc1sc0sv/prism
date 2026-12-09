@@ -328,7 +328,7 @@ impl Collector {
             self.cpu_prev = Some((now_i, cur));
         }
         if dt > 0.0 {
-            let tick = crate::sessions::MachineTick { t: now(), dt, cores: self.machine.cores, busy, pressure: memory.pressure };
+            let tick = crate::sessions::MachineTick { t: now(), dt, cores: self.machine.cores, busy, pressure: memory.pressure, used: memory.used };
             let sampler = &mut self.sampler;
             self.recorder.observe(tick, &procs, &mut |p: &Proc| {
                 let args = sampler.args(&p.info).map(str::to_string).unwrap_or_default();
@@ -612,7 +612,7 @@ fn findings(s: &Snapshot, procs: &[Proc]) -> Vec<Finding> {
         });
     }
     let running: Vec<&Container> = s.docker.containers.iter().filter(|c| c.state == "running").collect();
-    let leftovers = running.iter().filter(|c| c.is_leftover_candidate()).count();
+    let leftovers = crate::docker::leftovers(&s.docker.containers).iter().filter(|c| c.state == "running").count();
     if leftovers > 0 {
         f.push(Finding {
             id: "leftover-containers".into(),

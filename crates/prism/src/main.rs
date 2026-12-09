@@ -2,6 +2,7 @@
 mod actions;
 mod bridge;
 mod daemon;
+mod memreport;
 mod recordings;
 mod render;
 mod store;
@@ -33,6 +34,22 @@ fn main() -> anyhow::Result<()> {
             match daemon::request("history", serde_json::json!({ "since": since })) {
                 Some(r) => println!("{}", serde_json::to_string_pretty(&r?)?),
                 None => anyhow::bail!("history needs the daemon: prism daemon install"),
+            }
+        }
+        "memory" => {
+            // prism memory [hours] [--json]
+            let hours: u64 = args.iter().skip(1).find_map(|a| a.parse().ok()).unwrap_or(24);
+            let since = prism_core::snapshot::now().saturating_sub(hours * 3600);
+            match daemon::request("memory", serde_json::json!({ "since": since })) {
+                Some(r) => {
+                    let v = r?;
+                    if args.iter().any(|a| a == "--json") {
+                        println!("{}", serde_json::to_string_pretty(&v)?);
+                    } else {
+                        render::memory(&v);
+                    }
+                }
+                None => anyhow::bail!("memory over time needs the daemon: prism daemon install"),
             }
         }
         // Development and end-to-end tests: the built UI in a browser, talking to the daemon.
@@ -113,6 +130,9 @@ COMMANDS
   findings   Problems worth fixing
   json       Full snapshot as JSON
   history N  Last N minutes of history (needs the daemon)
+  memory [hours] [--json]
+             Who held memory over time: GB-hours, peaks, and who held it
+             while swap grew or memory was under pressure (needs the daemon)
   sessions [hours] [--flagged] [--json]
              Recorded sessions (agents, commands, apps) with what they cost
              and what slowed them (needs the daemon)

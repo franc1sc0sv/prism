@@ -104,6 +104,7 @@ fn new_group(key: &str, name: String) -> ServiceGroup {
 
 pub fn group(containers: &[Container], local: &[LocalService]) -> Vec<ServiceGroup> {
     let mut map: BTreeMap<String, ServiceGroup> = BTreeMap::new();
+    let leftover: std::collections::HashSet<&str> = crate::docker::leftovers(containers).into_iter().map(|c| c.id.as_str()).collect();
 
     for c in containers {
         let base = image_base(&c.image);
@@ -117,7 +118,7 @@ pub fn group(containers: &[Container], local: &[LocalService]) -> Vec<ServiceGro
             g.stopped += 1;
         }
         g.unhealthy += (c.health.as_deref() == Some("unhealthy")) as usize;
-        g.leftovers += c.is_leftover_candidate() as usize;
+        g.leftovers += leftover.contains(c.id.as_str()) as usize;
         g.cores += c.cores.unwrap_or(0.0);
         g.mem += c.mem.unwrap_or(0);
         if g.kind == "other" {

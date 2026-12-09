@@ -56,10 +56,20 @@ pub struct Other {
     pub cpu_s: f64,
 }
 
+/// Something that held memory while memory was under pressure during a session.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Holder {
+    pub label: String,
+    pub kind: Kind,
+    /// Memory it held during the pressured moments, in byte-seconds (divide by the
+    /// session's `tight_s` for the average it held).
+    pub mem_s: f64,
+}
+
 /// A judgement about a session, in plain words.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Flag {
-    /// "slowed", "memory", "heavier", "bigger", "slower", "leak", "hog"
+    /// "cause", "slowed", "squeeze", "memory", "heavier", "bigger", "slower", "leak", "hog"
     pub id: String,
     /// "high" | "medium" | "low"
     pub level: String,
@@ -104,6 +114,15 @@ pub struct Session {
     pub mac_busy: f64,
     /// Seconds during which memory was under pressure.
     pub tight_s: f64,
+    /// During those seconds: this session's memory and the whole Mac's memory in use,
+    /// in byte-seconds. When its share is large, it was squeezing the others.
+    #[serde(default)]
+    pub own_tight: f64,
+    #[serde(default)]
+    pub mac_tight: f64,
+    /// Who else held the most memory while memory was under pressure (largest first).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holders: Vec<Holder>,
     /// Who else used the CPU while the Mac was saturated (largest first).
     pub others: Vec<Other>,
     pub flags: Vec<Flag>,
@@ -132,6 +151,11 @@ impl Session {
     /// Share of the watched time the Mac's CPU was saturated (0..1).
     pub fn busy_share(&self) -> f64 {
         if self.observed > 0.0 { (self.busy_s / self.observed).min(1.0) } else { 0.0 }
+    }
+
+    /// Its share of the memory in use while memory was under pressure (0..1).
+    pub fn squeeze_share(&self) -> f64 {
+        if self.mac_tight > 0.0 { (self.own_tight / self.mac_tight).min(1.0) } else { 0.0 }
     }
 
     /// Its share of the Mac's busy CPU while the Mac was saturated (0..1).
@@ -175,8 +199,10 @@ pub struct MachineTick {
     pub cores: u32,
     /// Cores busy on the whole Mac (from host CPU counters, so it includes root processes).
     pub busy: f64,
-    /// Memory pressure: 0 normal, 1 warning, 2 critical.
+    /// Memory pressure: 0 normal, 1 warning, 2 critical (see `system::pressure_level`).
     pub pressure: u8,
+    /// Memory in use on the whole Mac (app + wired + compressed), in bytes.
+    pub used: u64,
 }
 
 impl MachineTick {
@@ -194,6 +220,8 @@ pub struct Open {
     /// Sum of memory × seconds, for the average.
     mem_area: f64,
     others: HashMap<String, (Kind, f64)>,
+    #[serde(default)]
+    holders: HashMap<String, (Kind, f64)>,
     /// For agent and command sessions: the root process (pid, start).
     root: Option<(i32, u64)>,
 }
@@ -384,6 +412,7 @@ impl Recorder {
         // Each process's most specific session (its command, else its agent, else its app),
         // so competitors are counted once and never hidden inside a bigger session.
         let mut leaf_cores: HashMap<String, f64> = HashMap::new();
+        let mut leaf_mem: HashMap<String, u64> = HashMap::new();
         for p in procs {
             let mut in_tree = false;
             let mut leaf: Option<String> = None;
@@ -432,7 +461,9 @@ impl Recorder {
                 // The system still competes for the CPU; it is just never recorded.
                 members.entry("system".into()).or_default().push(p);
             }
-            *leaf_cores.entry(leaf.unwrap_or_else(|| "system".into())).or_default() += p.info.cores;
+            let leaf = leaf.unwrap_or_else(|| "system".into());
+            *leaf_mem.entry(leaf.clone()).or_default() += p.info.mem;
+            *leaf_cores.entry(leaf).or_default() += p.info.cores;
         }
 
         // Who used the CPU this tick, by most specific session: (id, name, kind, parent, cores).
@@ -446,6 +477,21 @@ impl Recorder {
                 match self.open.get(id).map(|o| &o.s).or(fresh.get(id)) {
                     Some(s) => top.push((id.clone(), display(s), s.kind, s.parent.clone(), cores)),
                     None => top.push((id.clone(), "macOS".to_string(), Kind::App, None, cores)),
+                }
+            }
+        }
+
+        // Who held memory this tick while memory was under pressure, the same way.
+        let tight = m.pressure >= 1;
+        let mut holders: Vec<(String, String, Kind, Option<String>, u64)> = Vec::new();
+        if tight {
+            for (id, &mem) in &leaf_mem {
+                if mem < 50 << 20 {
+                    continue;
+                }
+                match self.open.get(id).map(|o| &o.s).or(fresh.get(id)) {
+                    Some(s) => holders.push((id.clone(), display(s), s.kind, s.parent.clone(), mem)),
+                    None => holders.push((id.clone(), "macOS".to_string(), Kind::App, None, mem)),
                 }
             }
         }
@@ -480,8 +526,21 @@ impl Recorder {
             }
             s.procs = o.seen.len() as u32;
             s.peak_procs = s.peak_procs.max(ps.len() as u32);
-            if m.pressure >= 1 {
+            if tight {
                 s.tight_s += m.dt;
+                s.own_tight += mem as f64 * m.dt;
+                s.mac_tight += m.used.max(mem) as f64 * m.dt;
+                for (hid, name, kind, parent, b) in &holders {
+                    if hid == id || parent.as_deref() == Some(id.as_str()) {
+                        continue;
+                    }
+                    let e = o.holders.entry(name.clone()).or_insert((*kind, 0.0));
+                    e.1 += *b as f64 * m.dt;
+                }
+                let mut v: Vec<Holder> = o.holders.iter().map(|(l, (k, b))| Holder { label: l.clone(), kind: *k, mem_s: b.round() }).collect();
+                v.sort_by(|a, b| b.mem_s.total_cmp(&a.mem_s));
+                v.truncate(5);
+                s.holders = v;
             }
             if saturated {
                 s.busy_s += m.dt;
@@ -632,12 +691,37 @@ pub fn assess(s: &Session, usual: Option<&Usual>) -> Vec<Flag> {
             format!("The Mac's CPU was saturated for {:.0}% of this run, so it likely ran slower than it could.{who}", busy * 100.0),
         ));
     }
-    if s.observed >= 20.0 && s.tight_s / s.observed.max(1.0) >= 0.25 {
-        f.push(flag(
-            "memory",
-            "medium",
-            format!("Memory was under pressure for {:.0}% of this run, so macOS was compressing or swapping.", s.tight_s / s.observed * 100.0),
-        ));
+    let tight = s.tight_s / s.observed.max(1.0);
+    if s.observed >= 20.0 && tight >= 0.25 {
+        let held = s.own_tight / s.tight_s.max(1e-9);
+        if s.squeeze_share() >= 0.2 && held >= (1u64 << 30) as f64 {
+            // It was one of the reasons for the pressure, whatever kind of session it is.
+            f.push(flag(
+                "squeeze",
+                if s.squeeze_share() >= 0.4 { "high" } else { "medium" },
+                format!(
+                    "It held {} on average while memory was under pressure ({:.0}% of this run): {:.0}% of the memory in use, so it was a main reason macOS compressed and swapped.",
+                    bytes(held as u64),
+                    tight * 100.0,
+                    s.squeeze_share() * 100.0
+                ),
+            ));
+        } else if s.kind == Kind::Command {
+            // Only work that ends can be said to have been slowed by it; a long-running app
+            // or agent would carry the same note as every other one.
+            let names: Vec<String> = s
+                .holders
+                .iter()
+                .take(3)
+                .map(|h| format!("{} ({})", h.label, bytes((h.mem_s / s.tight_s.max(1e-9)) as u64)))
+                .collect();
+            let who = if names.is_empty() { String::new() } else { format!(" Holding the most memory at the time: {}.", names.join(", ")) };
+            f.push(flag(
+                "memory",
+                "medium",
+                format!("Memory was under pressure for {:.0}% of this run, so macOS was compressing or swapping.{who}", tight * 100.0),
+            ));
+        }
     }
     // Only commands repeat the same work; an AI session or an app's run depends on what you do.
     if let Some(u) = usual.filter(|_| s.kind == Kind::Command) {
@@ -731,7 +815,7 @@ mod tests {
     }
 
     fn tick(t: u64, busy: f64) -> MachineTick {
-        MachineTick { t, dt: 2.0, cores: 10, busy, pressure: 0 }
+        MachineTick { t, dt: 2.0, cores: 10, busy, pressure: 0, used: 8 << 30 }
     }
 
     fn name_of(p: &Proc) -> (String, String) {
@@ -1024,6 +1108,55 @@ mod tests {
         let ids: Vec<String> = assess(&s, None).into_iter().map(|f| f.id).collect();
         assert!(ids.contains(&"leak".to_string()), "{ids:?}");
         assert!(ids.contains(&"hog".to_string()), "{ids:?}");
+    }
+
+    fn tight(t: u64) -> MachineTick {
+        MachineTick { pressure: 1, used: 20 << 30, ..tick(t, 2.0) }
+    }
+
+    #[test]
+    fn the_memory_note_names_who_held_memory_instead_of_repeating_itself() {
+        let mut r = Recorder::new();
+        let mut procs = terminal_tree(0.5);
+        procs.push(proc(40, 1, "com.docker.sailor", Category::Vm, "Docker", 0.5, 10 << 30));
+        procs.push(proc(50, 1, "Google Chrome", Category::App, "Chrome", 0.2, 3 << 30));
+        procs.push(proc(51, 1, "Slack", Category::App, "Slack", 0.1, 600 << 20));
+        for i in 0..30 {
+            r.observe(tight(100 + i * 2), &procs, &mut name_of);
+        }
+        // pnpm ends; everything else keeps running.
+        let rest: Vec<Proc> = procs.iter().filter(|p| ![12, 13, 14].contains(&p.info.pid)).cloned().collect();
+        r.observe(tight(160), &rest, &mut name_of);
+        let pnpm = r.take_closed().into_iter().find(|s| s.label == "pnpm").expect("pnpm closed");
+        let note = assess(&pnpm, None).into_iter().find(|f| f.id == "memory").expect("memory note on the command");
+        assert!(note.text.contains("Docker (10.0 GB)") && note.text.contains("Chrome (3.0 GB)"), "{}", note.text);
+        assert!(note.text.find("Docker").unwrap() < note.text.find("Chrome").unwrap(), "largest first: {}", note.text);
+
+        // The VM held half the memory in use: it is named as a cause.
+        let docker = r.get("app-vm-Docker").unwrap().clone();
+        let ids: Vec<String> = assess(&docker, None).into_iter().map(|f| f.id).collect();
+        assert_eq!(ids, vec!["squeeze"], "{ids:?}");
+        assert!(!docker.holders.iter().any(|h| h.label == "Docker"), "it never holds against itself");
+
+        // Long-running apps that were merely there do not all get the same line.
+        for id in ["app-app-Chrome", "app-app-Slack"] {
+            let s = r.get(id).unwrap().clone();
+            assert!(assess(&s, None).is_empty(), "{id}: {:?}", assess(&s, None));
+        }
+    }
+
+    #[test]
+    fn an_agent_is_not_given_a_memory_note_for_pressure_others_caused() {
+        let mut r = Recorder::new();
+        let mut procs = vec![proc(80, 1, "claude", Category::Agent, "Claude Code", 0.1, 300 << 20)];
+        procs.push(proc(40, 1, "com.docker.sailor", Category::Vm, "Docker", 0.5, 12 << 30));
+        for i in 0..30 {
+            r.observe(tight(100 + i * 2), &procs, &mut name_of);
+        }
+        let agent = r.get("agent-80-1080").unwrap().clone();
+        assert!((agent.tight_s - 60.0).abs() < 1e-9);
+        assert!(assess(&agent, None).is_empty());
+        assert_eq!(agent.holders[0].label, "Docker");
     }
 
     #[test]

@@ -74,11 +74,8 @@ fn plan(action: &str, p: &Value, snap: &Snapshot) -> anyhow::Result<Vec<Item>> {
             let c = snap.docker.containers.iter().find(|c| c.id == id || c.name == id).ok_or_else(|| anyhow::anyhow!("container not found"))?;
             vec![Item { kind: "container", id: c.id.clone(), label: format!("{} ({})", c.name, c.image) }]
         }
-        "leftover-containers" => snap
-            .docker
-            .containers
-            .iter()
-            .filter(|c| c.is_leftover_candidate())
+        "leftover-containers" => prism_core::docker::leftovers(&snap.docker.containers)
+            .into_iter()
             .map(|c| Item { kind: "container", id: c.id.clone(), label: format!("{} ({}, {})", c.name, c.image, c.status) })
             .collect(),
         "trash" => {

@@ -118,3 +118,40 @@ fn short_dur(s: f64) -> String {
         format!("{:.1} h", s / 3600.0)
     }
 }
+
+/// `prism memory`: who held memory over time, from the daemon's history.
+pub fn memory(v: &serde_json::Value) {
+    let u = |k: &str| v.get(k).and_then(serde_json::Value::as_u64).unwrap_or(0);
+    let f = |k: &str| v.get(k).and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+    let groups = v.get("groups").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    if groups.is_empty() {
+        println!("No history in this window yet. The daemon records it while it runs.");
+        return;
+    }
+    println!("  {:.1} h of history · memory used {} on average, {} at most", f("hours"), gb(u("avg_used")), gb(u("peak_used")));
+    let compressed = if u("peak_compressed") > 0 { format!(" · compressed peak {}", gb(u("peak_compressed"))) } else { String::new() };
+    println!("  Swap {} → {} (peak {}){compressed}", gb(u("swap_start")), gb(u("swap_end")), gb(u("peak_swap")));
+    let known = f("tight_known_hours") > 0.0;
+    if known {
+        println!("  Under pressure {:.1} h of the {:.1} h that recorded it", f("tight_hours"), f("tight_known_hours"));
+    }
+    println!(
+        "  Swap or compressed memory grew during {:.1} h (swap +{}, compressed +{})\n",
+        f("growth_hours"),
+        gb(u("swap_growth")),
+        gb(u("compressed_growth"))
+    );
+    println!("  {:<34} {:>8} {:>8} {:>8} {:>15} {:>10}", "GROUP", "GB-H", "AVG", "PEAK", "WHEN SWAP GREW", "PRESSURE");
+    for g in groups.iter().take(20) {
+        let s = |k: &str| g.get(k).and_then(serde_json::Value::as_str).unwrap_or("");
+        let gu = |k: &str| g.get(k).and_then(serde_json::Value::as_u64).unwrap_or(0);
+        let gf = |k: &str| g.get(k).and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+        let cat = serde_json::from_value::<prism_core::classify::Category>(serde_json::Value::String(s("category").into())).map(|c| c.title()).unwrap_or("");
+        let name = format!("{cat} · {}", s("label"));
+        let grew = if gu("grew_in_growth") >= 64 << 20 { format!("{} +{}", gb(gu("held_in_growth")), gb(gu("grew_in_growth"))) } else { gb(gu("held_in_growth")) };
+        let tight = if known { format!("{:.1} GB-h", gf("tight_gb_h")) } else { "–".into() };
+        println!("  {:<34} {:>8.1} {:>8} {:>8} {:>15} {:>10}", truncate(&name, 34), gf("gb_h"), gb(gu("avg")), gb(gu("peak")), grew, tight);
+    }
+    println!("\n  GB-H = memory held over time. WHEN SWAP GREW = average held while swap or compressed");
+    println!("  memory grew (+ the sum of its own rises then). PRESSURE = GB-hours held under pressure.");
+}

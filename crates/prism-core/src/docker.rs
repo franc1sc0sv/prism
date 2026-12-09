@@ -204,6 +204,26 @@ impl Container {
     pub fn is_leftover_candidate(&self) -> bool {
         self.from_test_tool() || (self.compose_project.is_none() && self.has_random_name())
     }
+
+    fn test_session(&self) -> Option<&str> {
+        self.labels.get("org.testcontainers.session-id").map(String::as_str)
+    }
+}
+
+/// Containers that look left over, among all of them. A testcontainers session whose
+/// reaper (Ryuk) is still running belongs to a test run that is still going: Ryuk removes
+/// those containers seconds after the run ends, so they are not leftovers (and removing
+/// them would break the run).
+pub fn leftovers(all: &[Container]) -> Vec<&Container> {
+    let live_sessions: std::collections::HashSet<&str> = all
+        .iter()
+        .filter(|c| c.state == "running" && c.labels.get("org.testcontainers.ryuk").is_some_and(|v| v == "true"))
+        .filter_map(Container::test_session)
+        .collect();
+    all.iter()
+        .filter(|c| c.is_leftover_candidate())
+        .filter(|c| c.test_session().is_none_or(|s| !live_sessions.contains(s)))
+        .collect()
 }
 
 #[derive(Deserialize)]

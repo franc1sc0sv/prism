@@ -71,6 +71,7 @@ export function worst(s: Session): "high" | "medium" | "low" | null {
 export const FLAG_SHORT: Record<string, string> = {
   slowed: "Slowed by a busy Mac",
   cause: "Saturating the Mac",
+  squeeze: "Squeezing memory",
   memory: "Memory pressure",
   heavier: "Heavier than usual",
   bigger: "More memory than usual",
