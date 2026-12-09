@@ -189,6 +189,9 @@ pub struct Collector {
     docker: Arc<Mutex<DockerState>>,
     docker_started: bool,
     me: i32,
+    /// Records the life of every session (agent, command, app); see `sessions`.
+    pub recorder: crate::sessions::Recorder,
+    cpu_prev: Option<(Instant, system::CpuTicks)>,
 }
 
 impl Collector {
@@ -203,6 +206,8 @@ impl Collector {
             docker: Arc::new(Mutex::new(DockerState { status: "absent".into(), ..Default::default() })),
             docker_started: false,
             me: std::process::id() as i32,
+            recorder: crate::sessions::Recorder::new(),
+            cpu_prev: None,
         }
     }
 
@@ -279,7 +284,32 @@ impl Collector {
         };
         self.net_prev = Some((now_i, counters));
 
-        let busy: f64 = procs.iter().map(|p| p.info.cores).sum();
+        // Busy cores from the host counters (they include root processes); the sum of
+        // readable processes is the fallback.
+        let proc_busy: f64 = procs.iter().map(|p| p.info.cores).sum();
+        let cores = self.machine.cores as f64;
+        let ticks = system::cpu_ticks();
+        let (busy, dt) = match (self.cpu_prev, ticks) {
+            (Some((t, prev)), Some(cur)) if cur.total > prev.total => {
+                let share = (cur.busy - prev.busy) as f64 / (cur.total - prev.total) as f64;
+                (share * cores, now_i.duration_since(t).as_secs_f64())
+            }
+            (Some((t, _)), _) => (proc_busy, now_i.duration_since(t).as_secs_f64()),
+            _ => (proc_busy, 0.0),
+        };
+        if let Some(cur) = ticks {
+            self.cpu_prev = Some((now_i, cur));
+        }
+        if dt > 0.0 {
+            let tick = crate::sessions::MachineTick { t: now(), dt, cores: self.machine.cores, busy, pressure: memory.pressure };
+            let sampler = &mut self.sampler;
+            self.recorder.observe(tick, &procs, &mut |p: &Proc| {
+                let args = sampler.args(&p.info).map(str::to_string).unwrap_or_default();
+                (crate::sessions::command_label(&args, &p.info.name), crate::sessions::command_sig(&args))
+            });
+        } else {
+            self.cpu_prev.get_or_insert((now_i, ticks.unwrap_or_default()));
+        }
         let categories = categories(&procs);
         let groups = self.groups(&procs);
         let agents = self.agents(&procs);

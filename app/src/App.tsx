@@ -9,8 +9,9 @@ import { Services } from "./screens/Services";
 import { Agents } from "./screens/Agents";
 import { History } from "./screens/History";
 import { Ports } from "./screens/Ports";
+import { Sessions } from "./screens/Sessions";
 
-export type Screen = "overview" | "processes" | "services" | "ports" | "agents" | "history";
+export type Screen = "overview" | "processes" | "services" | "ports" | "agents" | "sessions" | "history";
 
 /** Recent samples for the sparklines on the overview. */
 export interface Series {
@@ -29,16 +30,29 @@ const SCREENS: { id: Screen; title: string }[] = [
   { id: "services", title: "Services" },
   { id: "ports", title: "Ports" },
   { id: "agents", title: "AI agents" },
+  { id: "sessions", title: "Sessions" },
   { id: "history", title: "History" },
 ];
 
 export function App() {
   const initial = window.location.hash.slice(1).split("?")[0] as Screen;
   const [screen, setScreen] = useState<Screen>(SCREENS.some((s) => s.id === initial) ? initial : "overview");
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(decodeURIComponent(window.location.hash.split("?")[1] ?? ""));
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const series = useRef<Series>({ t: [], cpu: [], mem: [], rx: [], tx: [] });
+
+  // Follow links that change the hash while the app is open (#screen?query).
+  useEffect(() => {
+    const follow = () => {
+      const [id, q] = window.location.hash.slice(1).split("?");
+      if (!SCREENS.some((s) => s.id === id)) return;
+      setScreen(id as Screen);
+      setQuery(decodeURIComponent(q ?? ""));
+    };
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  }, []);
 
   const push = (t: number, cpu: number, m: number, rx: number, tx: number) => {
     const s = series.current;
@@ -112,6 +126,13 @@ export function App() {
         ) : null}
       </nav>
       <main className="main">
+        {snap && error ? (
+          <div className="offline" role="status">
+            <span className="dot alert" />
+            Prism's background service isn't answering. Showing what it saw at{" "}
+            {new Date(snap.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}; retrying…
+          </div>
+        ) : null}
         {!snap ? (
           <div className="page">
             <div className="empty">
@@ -135,6 +156,8 @@ export function App() {
           <Ports snap={snap} go={go} onChanged={refresh} />
         ) : screen === "agents" ? (
           <Agents snap={snap} go={go} />
+        ) : screen === "sessions" ? (
+          <Sessions key={query} snap={snap} initial={query} />
         ) : (
           <History snap={snap} />
         )}

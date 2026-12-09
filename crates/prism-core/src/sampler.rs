@@ -31,9 +31,21 @@ pub struct ProcInfo {
     pub readable: bool,
 }
 
+/// CPU counters of a process at the previous sample.
+#[derive(Clone, Copy)]
+struct Prev {
+    own: u64,
+    /// CPU of its children that have exited and been reaped (macOS keeps it in the parent).
+    child: u64,
+    ppid: i32,
+}
+
 pub struct Sampler {
     timebase: (u32, u32),
-    prev: HashMap<(i32, u64), u64>,
+    prev: HashMap<(i32, u64), Prev>,
+    /// Per parent pid: CPU of exited children that was already counted while they ran.
+    /// Taken off the parent's reaped-children counter so nothing is counted twice.
+    counted: HashMap<i32, u64>,
     prev_at: Option<Instant>,
     args_cache: HashMap<(i32, u64), Option<String>>,
 }
@@ -49,31 +61,64 @@ impl Sampler {
         let mut tb = libc::mach_timebase_info { numer: 1, denom: 1 };
         // SAFETY: plain out-parameter call.
         unsafe { libc::mach_timebase_info(&mut tb) };
-        Self { timebase: (tb.numer, tb.denom), prev: HashMap::new(), prev_at: None, args_cache: HashMap::new() }
+        Self { timebase: (tb.numer, tb.denom), prev: HashMap::new(), counted: HashMap::new(), prev_at: None, args_cache: HashMap::new() }
     }
 
     /// Take one snapshot of every process. `cores` is 0 on the first call.
+    ///
+    /// Short-lived work is not lost between samples: a process seen for the first time
+    /// started after the previous sample, so all its CPU so far happened in this interval;
+    /// and children that started and exited in between show up in their parent's
+    /// reaped-children counter (a build's compiler runs count toward the build).
     pub fn sample(&mut self) -> Vec<ProcInfo> {
         let now = Instant::now();
         let elapsed_ns = self.prev_at.map(|t| now.duration_since(t).as_nanos() as f64);
         let mut out = Vec::with_capacity(1024);
         let mut next_prev = HashMap::with_capacity(self.prev.len().max(1024));
+        let ns = |ticks: u64| ticks * self.timebase.0 as u64 / self.timebase.1 as u64;
 
+        let mut rows = Vec::with_capacity(1024);
         for pid in list_pids() {
             let Some(bsd) = bsd_info(pid) else { continue };
-            let (cpu_ns, mem, readable) = match rusage(pid) {
-                Some(r) => {
-                    let ticks = r.ri_user_time + r.ri_system_time;
-                    (ticks * self.timebase.0 as u64 / self.timebase.1 as u64, r.ri_phys_footprint, true)
-                }
-                None => (0, 0, false),
+            let (own, child, mem, readable) = match rusage(pid) {
+                Some(r) => (
+                    ns(r.ri_user_time + r.ri_system_time),
+                    ns(r.ri_child_user_time + r.ri_child_system_time),
+                    r.ri_phys_footprint,
+                    true,
+                ),
+                None => (0, 0, 0, false),
             };
+            next_prev.insert((pid, bsd.start), Prev { own, child, ppid: bsd.ppid });
+            rows.push((pid, bsd, own, child, mem, readable));
+        }
+        // Processes gone since the last sample: what was counted for them moves to their parent.
+        for (key, p) in &self.prev {
+            if !next_prev.contains_key(key) {
+                *self.counted.entry(p.ppid).or_default() += p.own + p.child;
+            }
+        }
+
+        for (pid, bsd, own, child, mem, readable) in rows {
             let key = (pid, bsd.start);
-            let cores = match (elapsed_ns, self.prev.get(&key)) {
-                (Some(dt), Some(&before)) if dt > 0.0 && cpu_ns >= before => (cpu_ns - before) as f64 / dt,
+            let cpu = match (elapsed_ns, self.prev.get(&key)) {
+                (Some(_), Some(before)) => {
+                    let reaped = child.saturating_sub(before.child);
+                    let already = self.counted.get(&pid).copied().unwrap_or(0).min(reaped);
+                    if already > 0 {
+                        *self.counted.get_mut(&pid).unwrap() -= already;
+                    }
+                    own.saturating_sub(before.own) + reaped - already
+                }
+                // New since the last sample: everything it used happened in this interval.
+                (Some(_), None) => own + child,
+                _ => 0,
+            };
+            let cores = match elapsed_ns {
+                Some(dt) if dt > 0.0 => cpu as f64 / dt,
                 _ => 0.0,
             };
-            next_prev.insert(key, cpu_ns);
+            let cpu_ns = own;
             out.push(ProcInfo {
                 pid,
                 ppid: bsd.ppid,
@@ -88,6 +133,8 @@ impl Sampler {
             });
         }
         self.args_cache.retain(|k, _| next_prev.contains_key(k));
+        let live: std::collections::HashSet<i32> = next_prev.keys().map(|k| k.0).collect();
+        self.counted.retain(|pid, left| *left > 0 && live.contains(pid));
         self.prev = next_prev;
         self.prev_at = Some(now);
         out

@@ -1,6 +1,8 @@
 //! `prism` — one binary for the daemon, the CLI and the MCP server.
 mod actions;
+mod bridge;
 mod daemon;
+mod recordings;
 mod render;
 mod store;
 
@@ -31,6 +33,25 @@ fn main() -> anyhow::Result<()> {
             match daemon::request("history", serde_json::json!({ "since": since })) {
                 Some(r) => println!("{}", serde_json::to_string_pretty(&r?)?),
                 None => anyhow::bail!("history needs the daemon: prism daemon install"),
+            }
+        }
+        // Development and end-to-end tests: the built UI in a browser, talking to the daemon.
+        "bridge" => bridge::run(&args[1..])?,
+        "sessions" => {
+            // prism sessions [hours] [--flagged] [--json]
+            let hours: u64 = args.iter().skip(1).find_map(|a| a.parse().ok()).unwrap_or(24);
+            let flagged = args.iter().any(|a| a == "--flagged");
+            let since = prism_core::snapshot::now().saturating_sub(hours * 3600);
+            match daemon::request("sessions", serde_json::json!({ "since": since, "flagged": flagged })) {
+                Some(r) => {
+                    let v = r?;
+                    if args.iter().any(|a| a == "--json") {
+                        println!("{}", serde_json::to_string_pretty(&v)?);
+                    } else {
+                        render::sessions(&serde_json::from_value::<Vec<prism_core::sessions::Session>>(v)?);
+                    }
+                }
+                None => anyhow::bail!("session recordings need the daemon: prism daemon install"),
             }
         }
         "top" | "json" | "services" | "agents" | "findings" => {
@@ -92,6 +113,9 @@ COMMANDS
   findings   Problems worth fixing
   json       Full snapshot as JSON
   history N  Last N minutes of history (needs the daemon)
+  sessions [hours] [--flagged] [--json]
+             Recorded sessions (agents, commands, apps) with what they cost
+             and what slowed them (needs the daemon)
   daemon     Run the background daemon in the foreground
   daemon install | uninstall | status"
     );

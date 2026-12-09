@@ -121,3 +121,80 @@ fn leftover_containers_are_test_or_throwaway_ones_only() {
     assert!(!container("my_db_2", None, &[]).is_leftover_candidate());
     assert!(!container("Big_Name", None, &[]).is_leftover_candidate());
 }
+
+/// Cores attributed to `pid` in a sample, times the interval: CPU seconds credited to it.
+fn credited(procs: &[prism_core::sampler::ProcInfo], pid: i32, dt: f64) -> f64 {
+    procs.iter().filter(|p| p.pid == pid).map(|p| p.cores * dt).sum()
+}
+
+/// Runs `yes` under a shell for `secs`, then the shell writes its children's real CPU
+/// time (the `times` builtin) to a file and idles. Returns the shell and that file.
+fn shell_with_child(secs: f64, tag: &str) -> (std::process::Child, std::path::PathBuf) {
+    let out = std::env::temp_dir().join(format!("prism-times-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_file(&out);
+    let script = format!("yes > /dev/null & p=$!; sleep {secs}; kill $p; wait $p; times > '{}'; sleep 3", out.display());
+    let child = std::process::Command::new("/bin/sh").args(["-c", &script]).stderr(std::process::Stdio::null()).spawn().unwrap();
+    (child, out)
+}
+
+/// Children's user + system seconds from `times` output ("0m0.006s 0m0.209s" on line 2).
+fn children_cpu(out: &std::path::Path) -> f64 {
+    let t = std::time::Instant::now();
+    loop {
+        if let Ok(text) = std::fs::read_to_string(out)
+            && let Some(line) = text.lines().nth(1)
+        {
+            let _ = std::fs::remove_file(out);
+            return line
+                .split_whitespace()
+                .map(|f| {
+                    let (m, s) = f.trim_end_matches('s').split_once('m').unwrap();
+                    m.parse::<f64>().unwrap() * 60.0 + s.parse::<f64>().unwrap()
+                })
+                .sum();
+        }
+        assert!(t.elapsed() < Duration::from_secs(5), "shell never reported its children's CPU");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn work_that_starts_and_ends_between_two_samples_is_still_counted() {
+    // A build runs compilers that live less than a sample interval. Here a shell runs
+    // `yes` for 0.6 s and reaps it, all between two samples.
+    let mut s = Sampler::new();
+    s.sample();
+    let t = std::time::Instant::now();
+    let (mut sh, out) = shell_with_child(0.6, "short");
+    std::thread::sleep(Duration::from_millis(1100));
+    let procs = s.sample();
+    let got = credited(&procs, sh.id() as i32, t.elapsed().as_secs_f64());
+    let real = children_cpu(&out);
+    let _ = sh.kill();
+    let _ = sh.wait();
+    assert!(real > 0.05, "yes did some work: {real:.3} s");
+    assert!((got - real).abs() <= real * 0.25 + 0.03, "the shell is credited with its finished child's CPU: got {got:.3} s, real {real:.3} s");
+}
+
+#[test]
+fn a_child_seen_running_is_not_counted_twice_when_it_is_reaped() {
+    let mut s = Sampler::new();
+    s.sample();
+    let (mut sh, out) = shell_with_child(1.2, "twice");
+    let me = sh.id() as i32;
+    let mut total = 0.0;
+    // One sample while `yes` runs, one after it was killed and reaped.
+    for wait in [600, 1300] {
+        let t = std::time::Instant::now();
+        std::thread::sleep(Duration::from_millis(wait));
+        let procs = s.sample();
+        let dt = t.elapsed().as_secs_f64();
+        let kids: Vec<i32> = procs.iter().filter(|p| p.ppid == me).map(|p| p.pid).collect();
+        total += credited(&procs, me, dt) + kids.iter().map(|k| credited(&procs, *k, dt)).sum::<f64>();
+    }
+    let real = children_cpu(&out);
+    let _ = sh.kill();
+    let _ = sh.wait();
+    // Counting the part seen while it ran a second time would give about 1.5×.
+    assert!((total - real).abs() <= real * 0.2 + 0.03, "yes's CPU counted once: got {total:.3} s, real {real:.3} s");
+}

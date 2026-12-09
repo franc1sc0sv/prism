@@ -44,6 +44,14 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M7 15l4-4 3 3 5-6" />
     </>
   ),
+  sessions: (
+    <>
+      <path d="M3 6h7M14 6h7M3 12h3M10 12h11M3 18h11M18 18h3" />
+      <circle cx="12" cy="6" r="1.6" />
+      <circle cx="8" cy="12" r="1.6" />
+      <circle cx="16" cy="18" r="1.6" />
+    </>
+  ),
   container: (
     <>
       <rect x="3" y="7" width="18" height="13" rx="2" />
@@ -176,6 +184,9 @@ export function useSize<T extends HTMLElement>() {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    // Measure now so the first paint has the real size; the observer keeps it current.
+    const r = el.getBoundingClientRect();
+    setSize({ w: r.width, h: r.height });
     const ro = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width, h: e.contentRect.height }));
     ro.observe(el);
     return () => ro.disconnect();

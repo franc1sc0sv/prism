@@ -1,0 +1,14 @@
+{
+  "name": "prism-e2e",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end tests: the built UI in Chrome, a real Prism daemon, real processes. macOS only.",
+  "scripts": {
+    "prepare-bins": "cd ../.. && cargo build --profile fast -p prism --bins --examples",
+    "test": "pnpm -s prepare-bins && playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.55.0",
+    "@types/node": "^22"
+  }
+}

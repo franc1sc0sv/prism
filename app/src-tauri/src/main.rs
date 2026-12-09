@@ -19,7 +19,7 @@ static STARTING: Mutex<()> = Mutex::new(());
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![snapshot, visible, history, act])
+        .invoke_handler(tauri::generate_handler![snapshot, visible, history, act, sessions, session])
         .setup(|app| {
             std::thread::spawn(|| {
                 let _ = ensure_daemon();
@@ -62,6 +62,16 @@ async fn visible() -> Result<bool, String> {
 #[tauri::command]
 async fn history(since: u64, until: Option<u64>) -> Result<Value, String> {
     blocking("history", json!({ "since": since, "until": until })).await
+}
+
+#[tauri::command]
+async fn sessions(since: u64, until: Option<u64>) -> Result<Value, String> {
+    blocking("sessions", json!({ "since": since, "until": until })).await
+}
+
+#[tauri::command]
+async fn session(id: String) -> Result<Value, String> {
+    blocking("session", json!({ "id": id })).await
 }
 
 #[tauri::command]

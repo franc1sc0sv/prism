@@ -73,3 +73,48 @@ pub fn agents(s: &Snapshot) {
 fn truncate(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s.to_string() } else { format!("{}…", s.chars().take(n - 1).collect::<String>()) }
 }
+
+/// Recorded sessions: running first, then finished ones, with their flags.
+pub fn sessions(list: &[prism_core::sessions::Session]) {
+    use prism_core::sessions::{Kind, core_time};
+    if list.is_empty() {
+        println!("No sessions recorded yet. Prism records them while its daemon runs.");
+        return;
+    }
+    println!("  {:<8} {:<34} {:>9} {:>14} {:>9} {:>6}", "KIND", "SESSION", "TIME", "CPU", "PEAK MEM", "BUSY");
+    for s in list {
+        let kind = match s.kind {
+            Kind::Agent => "agent",
+            Kind::Command => "command",
+            Kind::App => "app",
+        };
+        let name = match &s.project {
+            Some(p) => format!("{} · {p}", s.label),
+            None => s.label.clone(),
+        };
+        let time = if s.running() { "running".to_string() } else { short_dur(s.duration()) };
+        println!(
+            "  {:<8} {:<34} {:>9} {:>14} {:>9} {:>5.0}%",
+            kind,
+            truncate(&name, 34),
+            time,
+            core_time(s.cpu_s),
+            gb(s.peak_mem),
+            s.busy_share() * 100.0
+        );
+        for f in &s.flags {
+            println!("           {} {}", if f.level == "high" { "!!" } else { "! " }, f.text);
+        }
+    }
+    println!("\n  BUSY = share of the session during which the Mac's CPU was saturated.");
+}
+
+fn short_dur(s: f64) -> String {
+    if s < 90.0 {
+        format!("{s:.0} s")
+    } else if s < 5400.0 {
+        format!("{:.0} min", s / 60.0)
+    } else {
+        format!("{:.1} h", s / 3600.0)
+    }
+}

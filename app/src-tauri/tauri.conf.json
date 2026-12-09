@@ -29,6 +29,10 @@
           "color": "#4c1d9538",
           "interactive": true,
           "state": "followsWindowActiveState"
+        },
+        "trafficLightPosition": {
+          "x": 16,
+          "y": 20
         }
       }
     ],

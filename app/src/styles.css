@@ -68,7 +68,8 @@ input { font: inherit; color: inherit; }
 
 /* ---- shell ---------------------------------------------------------------- */
 
-.shell { display: grid; grid-template-columns: 60px 1fr; height: 100%; }
+/* The rail holds the window buttons (traffic lights at x 16–70), so it is 76 px wide. */
+.shell { display: grid; grid-template-columns: 76px 1fr; height: 100%; }
 .drag { position: fixed; top: 0; left: 0; right: 0; height: 44px; z-index: 5; }
 
 .rail {
@@ -87,17 +88,26 @@ input { font: inherit; color: inherit; }
 .nav svg { width: 17px; height: 17px; }
 .nav .badge { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--alert); }
 .nav .tip {
-  position: absolute; left: 44px; padding: 4px 8px; border-radius: 5px; font-size: 12px; white-space: nowrap;
-  background: rgba(30, 32, 48, 0.92); box-shadow: var(--raised-ring); color: #fff;
-  opacity: 0; pointer-events: none; transition: opacity 0.12s; z-index: 30;
+  position: absolute; left: calc(100% + 10px); top: 50%; transform: translate(-4px, -50%);
+  padding: 4px 9px; border-radius: var(--r-ctl); font-size: 12px; font-weight: 500; white-space: nowrap; color: var(--ink);
+  background: rgba(58, 60, 84, 0.72); backdrop-filter: blur(24px) saturate(1.5); -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  box-shadow: var(--raised-ring), 0 6px 18px -6px rgba(0, 0, 0, 0.45);
+  opacity: 0; pointer-events: none; transition: opacity 0.12s, transform 0.12s; z-index: 30;
 }
-.nav:hover .tip { opacity: 1; transition-delay: 0.35s; }
+.nav:hover .tip { opacity: 1; transform: translate(0, -50%); transition-delay: 0.4s; }
 .own { font-size: 10px; color: var(--ink-4); text-align: center; line-height: 1.35; }
 
 svg.i { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Every screen is a column that fills the window; panels take the leftover height. */
-.main { min-width: 0; height: 100%; overflow: hidden; }
+.main { min-width: 0; height: 100%; overflow: hidden; position: relative; }
+.offline {
+  position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 40;
+  display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: var(--r-ctl);
+  font-size: 12px; color: var(--ink); white-space: nowrap;
+  background: rgba(58, 60, 84, 0.78); backdrop-filter: blur(24px) saturate(1.5); -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  box-shadow: var(--raised-ring), 0 8px 24px -8px rgba(0, 0, 0, 0.5);
+}
 .page { height: 100%; display: flex; flex-direction: column; gap: 10px; padding: 10px 14px 14px; }
 .fill { flex: 1; min-height: 0; }
 
@@ -289,3 +299,43 @@ svg.i { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: rou
 .sheet .items div { padding: 5px 0; }
 .sheet .items div + div { border-top: 0.5px solid var(--hair); }
 .sheet .foot { display: flex; align-items: center; gap: 8px; }
+
+/* ---- sessions (list + detail side by side) ------------------------------- */
+
+.split { display: flex; gap: 10px; min-height: 0; }
+.split > .pane:first-child { flex: 1.25; min-width: 0; display: flex; flex-direction: column; }
+.split > .detail { flex: 1; min-width: 330px; display: flex; flex-direction: column; }
+.detail-body { overflow-y: auto; min-height: 0; flex: 1; padding-bottom: 8px; }
+.detail-body::-webkit-scrollbar { width: 0; }
+.d-head { display: flex; align-items: center; gap: 9px; padding: 10px 12px 8px; }
+.d-sec { display: flex; align-items: center; gap: 8px; padding: 10px 12px 4px; min-height: 30px; }
+.facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0 12px; border-radius: var(--r-ctl); background: var(--well); box-shadow: var(--well-ring); }
+.facts > div { padding: 7px 9px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.facts > div + div { box-shadow: inset 0.5px 0 0 var(--hair-2); }
+.facts b { font-size: 14px; font-weight: 600; white-space: nowrap; }
+.facts span { font-size: 10.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.facts i { font-style: normal; font-size: 10.5px; color: var(--ink-4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.timeline { height: 140px; margin: 2px 12px 0; display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; }
+.timeline .plot { flex: 1; min-height: 0; position: relative; }
+.timeline svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.timeline text { fill: rgba(255, 255, 255, 0.42); font-size: 10px; font-family: -apple-system, system-ui, sans-serif; }
+.timeline .legend { padding-left: 40px; display: flex; gap: 12px; font-size: 10.5px; color: var(--ink-3); }
+.timeline .legend span { display: inline-flex; align-items: center; gap: 5px; }
+.sw { display: inline-block; width: 10px; height: 3px; border-radius: 2px; }
+.sw.own { background: #e4e0ff; }
+.sw.mac { background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.5) 0 3px, transparent 3px 5px); }
+.sw.sat { height: 8px; background: rgba(255, 179, 196, 0.35); }
+.note { margin: 3px 12px; padding: 7px 9px; border-radius: var(--r-ctl); font-size: 12px; line-height: 1.4; color: var(--ink-2); background: var(--well); box-shadow: var(--well-ring); }
+.note.high, .note.medium { background: rgba(255, 179, 196, 0.08); box-shadow: inset 0 0 0 0.5px rgba(255, 179, 196, 0.22); }
+.note .flag { margin: 0 6px 0 0; }
+.flag { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 550; line-height: 15px; vertical-align: 1px; color: var(--ink-2); background: rgba(255, 255, 255, 0.1); }
+.flag.high { color: #ffe1e8; background: rgba(255, 179, 196, 0.24); }
+.flag.medium { color: #ffe1e8; background: rgba(255, 179, 196, 0.14); }
+.dot.live { display: inline-block; width: 6px; height: 6px; margin-right: 5px; vertical-align: 1px; background: #a6f0c6; box-shadow: 0 0 6px rgba(166, 240, 198, 0.6); }
+.mini.click { cursor: pointer; border-radius: var(--r-ctl); margin: 0 4px; padding: 5px 8px; }
+.mini.click:hover { background: rgba(255, 255, 255, 0.05); }
+.detail .mini { grid-template-columns: minmax(0, 1fr) 70px 86px; }
+.cmp { display: grid; grid-template-columns: 82px minmax(0, 1fr) 82px 96px; align-items: center; gap: 10px; padding: 4px 12px; }
+.cmp-bars { display: flex; flex-direction: column; gap: 3px; }
+.cmp-bars .bar { height: 3px; }
+.cmp-bars .bar:last-child b { background: rgba(255, 255, 255, 0.35); }

@@ -1,7 +1,8 @@
 //! `prism daemon`: samples on an adaptive cadence, records history and answers
 //! requests on a unix socket (one JSON object per line, both ways).
 //!
-//! Cadence: every 2 s while a client says it is visible, every 5 s otherwise.
+//! Cadence: every 2 s while a client says it is visible or the Mac is busy (a quarter of
+//! its cores or more), every 5 s otherwise.
 //! A sample costs a few milliseconds, so the background cost stays near zero.
 
 use std::io::{BufRead, BufReader, Write};
@@ -15,7 +16,9 @@ use prism_core::classify::RulePack;
 use prism_core::snapshot::{Collector, Snapshot, now};
 use serde_json::{Value, json};
 
+use crate::recordings::Recordings;
 use crate::store::{Point, Store};
+use prism_core::sessions::{Kind, Session, assess};
 
 pub use prism_core::client::{data_dir, request, socket_path};
 
@@ -36,6 +39,9 @@ pub fn load_rules() -> RulePack {
 struct Shared {
     latest: RwLock<Snapshot>,
     store: Mutex<Store>,
+    recordings: Mutex<Recordings>,
+    /// Sessions running right now (with their timelines).
+    live: RwLock<Vec<Session>>,
     /// Unix time until which a client wants fast updates.
     active_until: AtomicU64,
     started: Instant,
@@ -55,13 +61,17 @@ pub fn run(parent: Option<i32>) -> anyhow::Result<()> {
     let listener = UnixListener::bind(&sock)?;
     watch_for_exit(signals, sock.clone(), parent)?;
 
+    let recordings = Recordings::open(&dir)?;
     let mut collector = Collector::new(load_rules());
+    collector.recorder.restore(recordings.load_open());
     collector.start_docker(Duration::from_secs(15));
     collector.collect(); // prime CPU deltas
 
     let shared = Arc::new(Shared {
         latest: RwLock::new(Snapshot::default()),
         store: Mutex::new(Store::open(&dir)?),
+        recordings: Mutex::new(recordings),
+        live: RwLock::new(Vec::new()),
         active_until: AtomicU64::new(0),
         started: Instant::now(),
     });
@@ -78,12 +88,34 @@ pub fn run(parent: Option<i32>) -> anyhow::Result<()> {
 
     eprintln!("prism daemon: listening on {}", sock.display());
     let mut last_widget = 0;
+    // Tests run the daemon faster; normal use never sets this.
+    let fixed_tick = std::env::var("PRISM_TICK_MS").ok().and_then(|v| v.parse().ok()).map(Duration::from_millis);
+    let mut ticks: u64 = 0;
+    let mut busy = false;
     loop {
-        let active = shared.active_until.load(Ordering::Relaxed) > now();
-        let tick = if active { Duration::from_secs(2) } else { Duration::from_secs(5) };
+        // Fast while a window is open, or while the Mac is busy (so short, heavy commands
+        // get a real timeline); slow when idle, where a sample would only cost.
+        let active = busy || shared.active_until.load(Ordering::Relaxed) > now();
+        let tick = fixed_tick.unwrap_or(if active { Duration::from_secs(2) } else { Duration::from_secs(5) });
         std::thread::sleep(tick);
 
         let snap = collector.collect();
+        ticks += 1;
+        busy = snap.cpu.busy >= snap.cpu.cores as f64 * 0.25;
+        {
+            let closed = collector.recorder.take_closed();
+            let mut rec = shared.recordings.lock().unwrap();
+            for s in closed {
+                if let Err(e) = rec.add(s) {
+                    eprintln!("prism: session write failed: {e}");
+                }
+            }
+            // Save what is still running about every 30 s, so a restart can continue it.
+            if ticks % 15 == 0 {
+                rec.save_open(&collector.recorder.checkpoint());
+            }
+        }
+        *shared.live.write().unwrap() = collector.recorder.live().cloned().collect();
         let point = Point::from_snapshot(&snap);
         if let Err(e) = shared.store.lock().unwrap().record(point) {
             eprintln!("prism: history write failed: {e}");
@@ -190,12 +222,73 @@ fn handle(method: &str, params: &Value, shared: &Shared) -> anyhow::Result<Value
         }
         "stats" => Ok(json!({
             "history_bytes": shared.store.lock().unwrap().size_bytes(),
+            "sessions_bytes": shared.recordings.lock().unwrap().size_bytes(),
             "uptime": shared.started.elapsed().as_secs(),
             "own": shared.latest.read().unwrap().own,
         })),
         "act" => crate::actions::handle(params, &shared.latest.read().unwrap()),
+        "sessions" => sessions(params, shared),
+        "session" => {
+            let id = params.get("id").and_then(Value::as_str).ok_or_else(|| anyhow::anyhow!("session needs an id"))?;
+            session(id, shared)
+        }
         other => anyhow::bail!("unknown method '{other}'"),
     }
+}
+
+/// Running sessions worth showing, judged so far.
+fn live_sessions(shared: &Shared, rec: &Recordings) -> Vec<Session> {
+    shared
+        .live
+        .read()
+        .unwrap()
+        .iter()
+        // Agents always; commands once they do real work; apps once they are big.
+        .filter(|s| s.kind == Kind::Agent || s.worth_keeping() || (s.kind == Kind::Command && s.peak_cores >= 0.5))
+        .map(|s| {
+            let mut s = s.summary();
+            s.flags = assess(&s, rec.usual(&s).as_ref());
+            s
+        })
+        .collect()
+}
+
+/// `sessions {since?, until?, kind?, flagged?, limit?}`: running sessions, then finished
+/// ones that overlap the window (newest first).
+fn sessions(params: &Value, shared: &Shared) -> anyhow::Result<Value> {
+    let until = params.get("until").and_then(Value::as_u64).unwrap_or_else(now);
+    let since = params.get("since").and_then(Value::as_u64).unwrap_or(until.saturating_sub(86400));
+    let kind: Option<Kind> = params.get("kind").and_then(|k| serde_json::from_value(k.clone()).ok());
+    let flagged = params.get("flagged").and_then(Value::as_bool).unwrap_or(false);
+    let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(400) as usize;
+    let rec = shared.recordings.lock().unwrap();
+    let mut live = live_sessions(shared, &rec);
+    live.retain(|s| kind.is_none_or(|k| s.kind == k));
+    live.sort_by(|a, b| b.cpu_s.total_cmp(&a.cpu_s));
+    let mut all: Vec<Session> = live.into_iter().chain(rec.list(since, until, kind)).collect();
+    if flagged {
+        all.retain(|s| !s.flags.is_empty());
+    }
+    all.truncate(limit);
+    Ok(serde_json::to_value(all)?)
+}
+
+/// `session {id}`: one session with its timeline, what is usual for it, and the
+/// commands it ran (for agent sessions).
+fn session(id: &str, shared: &Shared) -> anyhow::Result<Value> {
+    let rec = shared.recordings.lock().unwrap();
+    let mut s = match shared.live.read().unwrap().iter().find(|s| s.id == id).cloned() {
+        Some(s) => s,
+        None => rec.get(id).ok_or_else(|| anyhow::anyhow!("no session '{id}'"))?,
+    };
+    let usual = rec.usual(&s);
+    if s.running() {
+        s.flags = assess(&s, usual.as_ref());
+    }
+    let mut children: Vec<Session> = live_sessions(shared, &rec).into_iter().filter(|c| c.parent.as_deref() == Some(id)).collect();
+    children.extend(rec.children(id));
+    children.sort_by_key(|c| c.start);
+    Ok(json!({ "session": s, "usual": usual, "children": children }))
 }
 
 fn write_widget_file(s: &Snapshot) {

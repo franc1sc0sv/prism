@@ -108,6 +108,31 @@ pub fn disk() -> Disk {
     Disk::default()
 }
 
+/// Host CPU counters (ticks spent busy and in total, over all cores). Unlike summing
+/// processes, this includes processes macOS hides from a normal user.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CpuTicks {
+    pub busy: u64,
+    pub total: u64,
+}
+
+pub fn cpu_ticks() -> Option<CpuTicks> {
+    let mut info: libc::host_cpu_load_info = unsafe { std::mem::zeroed() };
+    let mut count = (std::mem::size_of::<libc::host_cpu_load_info>() / std::mem::size_of::<libc::integer_t>()) as libc::mach_msg_type_number_t;
+    // SAFETY: host_statistics fills exactly `count` integers of host_cpu_load_info.
+    #[allow(deprecated)]
+    let r = unsafe {
+        libc::host_statistics(libc::mach_host_self(), libc::HOST_CPU_LOAD_INFO, (&mut info as *mut libc::host_cpu_load_info).cast(), &mut count)
+    };
+    if r != 0 {
+        return None;
+    }
+    let t = info.cpu_ticks.map(|x| x as u64);
+    // user, system, idle, nice
+    let busy = t[libc::CPU_STATE_USER as usize] + t[libc::CPU_STATE_SYSTEM as usize] + t[libc::CPU_STATE_NICE as usize];
+    Some(CpuTicks { busy, total: busy + t[libc::CPU_STATE_IDLE as usize] })
+}
+
 /// Sum of bytes in and out over physical interfaces (loopback and tunnels excluded).
 pub fn net_counters() -> NetCounters {
     let mut out = NetCounters::default();

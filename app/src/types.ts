@@ -161,3 +161,70 @@ export interface PortRow {
   cores: number;
   mem: number;
 }
+
+// ---- session recordings ----
+
+export type SessionKind = "agent" | "command" | "app";
+
+/** One point on a session's timeline. */
+export interface SessionSample {
+  t: number;
+  /** Cores this session used. */
+  c: number;
+  /** Its memory, in bytes. */
+  m: number;
+  /** Cores busy on the whole Mac at the same time. */
+  b: number;
+}
+
+export interface SessionFlag {
+  id: "slowed" | "memory" | "heavier" | "bigger" | "slower" | "leak" | "hog" | string;
+  level: "high" | "medium" | "low";
+  text: string;
+}
+
+export interface Session {
+  id: string;
+  kind: SessionKind;
+  label: string;
+  category: Category;
+  project: string | null;
+  host: string | null;
+  /** For a command an agent ran (or an agent another agent started): that session's id. */
+  parent: string | null;
+  pid: number | null;
+  start: number;
+  /** null while running. */
+  end: number | null;
+  last: number;
+  observed: number;
+  cpu_s: number;
+  peak_cores: number;
+  avg_mem: number;
+  peak_mem: number;
+  peak_procs: number;
+  procs: number;
+  /** Seconds the whole Mac's CPU was saturated during this session. */
+  busy_s: number;
+  /** While the Mac was saturated: this session's CPU and the whole Mac's, in core-seconds. */
+  own_busy?: number;
+  mac_busy?: number;
+  /** Seconds memory was under pressure. */
+  tight_s: number;
+  others: { label: string; kind: SessionKind; cpu_s: number }[];
+  flags: SessionFlag[];
+  series?: SessionSample[];
+}
+
+export interface Usual {
+  runs: number;
+  cpu_s: number;
+  peak_mem: number;
+  duration: number;
+}
+
+export interface SessionDetail {
+  session: Session;
+  usual: Usual | null;
+  children: Session[];
+}
